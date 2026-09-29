@@ -31,7 +31,7 @@ class KinopoiskService {
 
   Future<Map<String, dynamic>> _get(
     String path, {
-    Map<String, String>? query,
+    Map<String, dynamic>? query,
   }) async {
     final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: query);
     debugPrint('[KP] GET $uri');
@@ -55,8 +55,19 @@ class KinopoiskService {
     final json = await _get('/movie', query: {
       'page': '1',
       'limit': '$limit',
-      'selectFields':
-          'id name alternativeName description year rating poster backdrop externalId',
+      // Kinopoisk expects one selectFields parameter per field. Sending the
+      // fields as a single space-separated value makes /movie return HTTP 400.
+      'selectFields': [
+        'id',
+        'name',
+        'alternativeName',
+        'description',
+        'year',
+        'rating',
+        'poster',
+        'backdrop',
+        'externalId',
+      ],
       'sortField': 'votes.kp',
       'sortType': '-1',
       'type': 'movie',

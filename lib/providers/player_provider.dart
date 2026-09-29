@@ -51,6 +51,16 @@ class PlayerProvider extends ChangeNotifier {
   Future<void> loadVideo(VideoItem video) async {
     prepareVideo(video, resetQualities: false);
 
+    if (video.id.isEmpty && video.sourceType == 'youtube') {
+      try {
+        video = await SupabaseService.addVideo(video);
+      } catch (error) {
+        // Playback and subtitles still work when the optional cache is down.
+        debugPrint('[Subs] Could not save video for subtitle cache: $error');
+      }
+      if (_currentVideo?.youtubeId != video.youtubeId) return;
+      if (video.id.isNotEmpty) _currentVideo = video;
+    }
 
     // Для фильмов (vidapi) загружаем субтитры из OpenSubtitles
     if (video.sourceType == 'vidapi') {

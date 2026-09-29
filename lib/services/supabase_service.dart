@@ -9,6 +9,10 @@ import '../models/user_progress.dart';
 
 class SupabaseService {
   static final _client = SupabaseConfig.supabase;
+  static final RegExp _uuidPattern = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
 
   // ──────────────── AUTH ────────────────
 
@@ -70,9 +74,24 @@ class SupabaseService {
   }
 
   static Future<VideoItem> addVideo(VideoItem video) async {
+    final dataToSave = video.toJson();
+    if (video.sourceType == 'youtube') {
+      // The deployed videos table predates the optional source columns.
+      // YouTube videos are identified by youtube_id and do not need them.
+      dataToSave.remove('source_type');
+      dataToSave.remove('video_url');
+
+      // The videos.difficulty constraint accepts three levels, while the
+      // YouTube classifier also returns elementary and upper_intermediate.
+      if (video.difficulty == 'elementary') {
+        dataToSave['difficulty'] = 'beginner';
+      } else if (video.difficulty == 'upper_intermediate') {
+        dataToSave['difficulty'] = 'advanced';
+      }
+    }
     final data = await _client
         .from('videos')
-        .upsert(video.toJson(), onConflict: 'youtube_id')
+        .upsert(dataToSave, onConflict: 'youtube_id')
         .select()
         .single();
     return VideoItem.fromJson(data);
@@ -113,8 +132,6 @@ class SupabaseService {
           .select()
           .inFilter('id', ids);
       
-      if (data == null) return [];
-      
       final List<VideoItem> videos = (data as List).map((e) => VideoItem.fromJson(e)).toList();
       
       // Keep same order as IDs if possible, or just return them
@@ -143,6 +160,7 @@ class SupabaseService {
     String videoId, {
     String language = 'en',
   }) async {
+    if (!_uuidPattern.hasMatch(videoId)) return [];
     try {
       final data = await _client
           .from('subtitles')
@@ -158,7 +176,10 @@ class SupabaseService {
   }
 
   static Future<void> saveSubtitles(List<SubtitleLine> subtitles) async {
-    if (subtitles.isEmpty) return;
+    if (subtitles.isEmpty ||
+        subtitles.any((subtitle) => !_uuidPattern.hasMatch(subtitle.videoId))) {
+      return;
+    }
     try {
       // Insert in batches of 100 to avoid payload limits
       for (var i = 0; i < subtitles.length; i += 100) {

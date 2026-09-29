@@ -3,6 +3,7 @@ DROP TABLE IF EXISTS daily_stats CASCADE;
 DROP TABLE IF EXISTS vocabulary CASCADE;
 DROP TABLE IF EXISTS word_cards CASCADE;
 DROP TABLE IF EXISTS watch_history CASCADE;
+DROP TABLE IF EXISTS user_favorites CASCADE;
 DROP TABLE IF EXISTS user_progress CASCADE;
 DROP TABLE IF EXISTS subtitles CASCADE;
 DROP TABLE IF EXISTS videos CASCADE;
@@ -58,6 +59,13 @@ CREATE TABLE videos (
   is_featured BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE user_favorites (
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  video_id UUID NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, video_id)
 );
 
 -- Subtitles table
@@ -121,12 +129,14 @@ CREATE TABLE daily_stats (
 -- Create indexes for better query performance
 CREATE INDEX idx_subtitles_video_id ON subtitles(video_id);
 CREATE INDEX idx_watch_history_user_id ON watch_history(user_id);
+CREATE INDEX idx_user_favorites_video_id ON user_favorites(video_id);
 CREATE INDEX idx_vocabulary_user_id ON vocabulary(user_id);
 CREATE INDEX idx_vocabulary_status ON vocabulary(status);
 CREATE INDEX idx_daily_stats_user_id ON daily_stats(user_id);
 
 -- Enable Row Level Security
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_favorites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE watch_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE vocabulary ENABLE ROW LEVEL SECURITY;
 ALTER TABLE daily_stats ENABLE ROW LEVEL SECURITY;
@@ -135,6 +145,13 @@ CREATE POLICY "Users can view their own profile" ON profiles
   FOR SELECT USING (auth.uid() = id);
 CREATE POLICY "Users can update their own profile" ON profiles
   FOR UPDATE USING (auth.uid() = id);
+
+CREATE POLICY "Users can manage their favorites" ON user_favorites
+  FOR ALL TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON user_favorites TO authenticated;
 
 CREATE POLICY "Users can manage their watch history" ON watch_history
   FOR ALL USING (auth.uid() = user_id);

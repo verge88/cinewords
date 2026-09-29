@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -42,9 +41,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   late final PlayerProvider _playerProvider;
   late final VideoItem _video;
-
-  Timer? _positionTimer;
-  final Stopwatch _positionStopwatch = Stopwatch();
 
   Duration _eventPosition = Duration.zero;
   Duration _duration = Duration.zero;
@@ -96,21 +92,9 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         _playerProvider.loadVideo(_video);
       });
 
-      // VidSpark отправляет timeupdate примерно раз в секунду.
-      // Между событиями обновляем позицию локально, чтобы текущая
-      // реплика переключалась плавно.
-      _positionTimer = Timer.periodic(
-        const Duration(milliseconds: 250),
-        (_) {
-          if (!mounted || !_positionStopwatch.isRunning) {
-            return;
-          }
-
-          _playerProvider.updatePosition(
-            _eventPosition + _positionStopwatch.elapsed,
-          );
-        },
-      );
+      // Позиция реплик обновляется только по currentTime от VidSpark.
+      // Локальный таймер продолжал идти во время стартовой буферизации,
+      // из-за чего реплики опережали ещё не начавшийся видеоряд.
     }
   }
 
@@ -269,9 +253,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       final currentTime = _readDouble(data['currentTime']);
       final duration = _readDouble(data['duration']);
 
-      if (currentTime != null &&
-          currentTime.isFinite &&
-          currentTime >= 0) {
+      if (currentTime != null && currentTime.isFinite && currentTime >= 0) {
         _eventPosition = Duration(
           milliseconds: (currentTime * 1000).round(),
         );
@@ -281,9 +263,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         }
       }
 
-      if (duration != null &&
-          duration.isFinite &&
-          duration > 0) {
+      if (duration != null && duration.isFinite && duration > 0) {
         _duration = Duration(
           milliseconds: (duration * 1000).round(),
         );
@@ -309,7 +289,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
         case 'seeked':
         case 'timeupdate':
-          _restartPositionClockIfPlaying();
           break;
       }
     } catch (error, stackTrace) {
@@ -333,30 +312,12 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   void _setPlaybackState(bool playing) {
     _isPlaying = playing;
 
-    _positionStopwatch
-      ..stop()
-      ..reset();
-
-    if (playing) {
-      _positionStopwatch.start();
-    }
-
     if (widget.showReplicas) {
       _playerProvider.setPlaying(playing);
     }
 
     if (mounted) {
       setState(() {});
-    }
-  }
-
-  void _restartPositionClockIfPlaying() {
-    _positionStopwatch
-      ..stop()
-      ..reset();
-
-    if (_isPlaying) {
-      _positionStopwatch.start();
     }
   }
 
@@ -407,8 +368,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       milliseconds = 0;
     }
 
-    if (_duration > Duration.zero &&
-        milliseconds > _duration.inMilliseconds) {
+    if (_duration > Duration.zero && milliseconds > _duration.inMilliseconds) {
       milliseconds = _duration.inMilliseconds;
     }
 
@@ -423,8 +383,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
     _eventPosition = target;
 
-    _restartPositionClockIfPlaying();
-
     if (widget.showReplicas) {
       _playerProvider.updatePosition(target);
     }
@@ -435,9 +393,8 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   }
 
   Future<void> _seekRelative(Duration difference) async {
-    final currentPosition = widget.showReplicas
-        ? _playerProvider.position
-        : _eventPosition;
+    final currentPosition =
+        widget.showReplicas ? _playerProvider.position : _eventPosition;
 
     await _seekTo(currentPosition + difference);
   }
@@ -448,10 +405,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   Future<void> _reloadPlayer() async {
     if (!mounted) return;
-
-    _positionStopwatch
-      ..stop()
-      ..reset();
 
     _eventPosition = Duration.zero;
     _duration = Duration.zero;
@@ -486,9 +439,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   @override
   void dispose() {
-    _positionTimer?.cancel();
-    _positionStopwatch.stop();
-
     if (widget.showReplicas) {
       _playerProvider.setPlaying(false);
     }
@@ -541,7 +491,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
               aspectRatio: 16 / 9,
               child: _buildWebView(uri),
             ),
-
             if (widget.showReplicas) ...[
               _buildCineWordsControls(),
               Expanded(
@@ -684,7 +633,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             return false;
           },
         ),
-
         if (_progress < 1 && _error == null)
           Align(
             alignment: Alignment.topCenter,
@@ -692,7 +640,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
               value: _progress > 0 ? _progress : null,
             ),
           ),
-
         if (_error != null)
           ColoredBox(
             color: Colors.black,
@@ -744,9 +691,8 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         final durationMs = effectiveDuration.inMilliseconds;
         final positionMs = position.inMilliseconds;
 
-        final progress = durationMs > 0
-            ? (positionMs / durationMs).clamp(0.0, 1.0)
-            : 0.0;
+        final progress =
+            durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
 
         return Material(
           color: const Color(0xFF181818),
@@ -777,7 +723,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                 )
               else
                 const SizedBox(height: 8),
-
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 12, 8),
                 child: Row(
@@ -796,9 +741,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                     ),
                     IconButton.filled(
                       tooltip: _isPlaying ? 'Пауза' : 'Воспроизвести',
-                      onPressed: _playerReady
-                          ? _togglePlayback
-                          : null,
+                      onPressed: _playerReady ? _togglePlayback : null,
                       icon: Icon(
                         _isPlaying
                             ? Icons.pause_rounded
@@ -867,12 +810,9 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
         if (english.isEmpty) {
           final message = provider.subtitleError ??
-              (
-                widget.movie.tmdbId == null &&
-                widget.movie.imdbId == null
-                    ? 'У фильма отсутствуют TMDB и IMDb ID'
-                    : 'Реплики не найдены в OpenSubtitles'
-              );
+              (widget.movie.tmdbId == null && widget.movie.imdbId == null
+                  ? 'У фильма отсутствуют TMDB и IMDb ID'
+                  : 'Реплики не найдены в OpenSubtitles');
 
           return ColoredBox(
             color: const Color(0xFF111111),
@@ -911,7 +851,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             ),
           );
         }
-
 
         return ColoredBox(
           color: const Color(0xFF111111),
@@ -964,9 +903,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                                   _formatMilliseconds(line.startMs),
                                   style: TextStyle(
                                     color: active
-                                        ? Theme.of(context)
-                                            .colorScheme
-                                            .primary
+                                        ? Theme.of(context).colorScheme.primary
                                         : Colors.white38,
                                     fontSize: 12,
                                     fontWeight: active
@@ -977,8 +914,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                               ),
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
                                       line.text,
@@ -1011,9 +947,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                                 Icons.play_circle_outline_rounded,
                                 size: 20,
                                 color: active
-                                    ? Theme.of(context)
-                                        .colorScheme
-                                        .primary
+                                    ? Theme.of(context).colorScheme.primary
                                     : Colors.white24,
                               ),
                             ],
@@ -1061,8 +995,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
               height: 1.35,
             ),
           ),
-          if (translation != null &&
-              translation.isNotEmpty) ...[
+          if (translation != null && translation.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
               translation,
@@ -1092,8 +1025,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     // Если индексы дорожек не совпадают, ищем пересечение по времени.
     for (final line in russian) {
       final intersects =
-          line.startMs <= english.endMs &&
-          line.endMs >= english.startMs;
+          line.startMs <= english.endMs && line.endMs >= english.startMs;
 
       if (intersects) {
         return line.text;
