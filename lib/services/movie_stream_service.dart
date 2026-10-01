@@ -12,7 +12,7 @@ import 'movie_providers/vdrk_subtitles.dart';
 ///
 /// Дополнительно к видео-потоку дополняем результат субтитрами от
 /// VDRK (`cache.vdrk.site`) — отдельный CDN, прямые VTT по TMDB id,
-/// сильно быстрее OpenSubtitles.
+/// используются перед запросом к SubDL.
 class MovieStreamService {
   static final List<MovieStreamProvider> _providers = [
     RivestreamProvider(),

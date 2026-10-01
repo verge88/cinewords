@@ -24,7 +24,7 @@ class VideoItem extends Equatable {
 
   /// Прямой URL файла английских субтитров (.srt/.vtt). Используется
   /// для источников без TMDB id (например, Internet Archive), где
-  /// OpenSubtitles не сработает.
+  /// SubDL не сработает.
   final String? subtitleUrl;
 
   /// То же для русских субтитров.

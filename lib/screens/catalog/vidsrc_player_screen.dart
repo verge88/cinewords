@@ -812,7 +812,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
           final message = provider.subtitleError ??
               (widget.movie.tmdbId == null && widget.movie.imdbId == null
                   ? 'У фильма отсутствуют TMDB и IMDb ID'
-                  : 'Реплики не найдены в OpenSubtitles');
+                  : 'Реплики не найдены в SubDL');
 
           return ColoredBox(
             color: const Color(0xFF111111),

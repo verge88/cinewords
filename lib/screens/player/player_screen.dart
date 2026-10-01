@@ -16,6 +16,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/video_provider.dart';
 import '../../providers/vocabulary_provider.dart';
 import '../../services/movie_stream_service.dart';
+import '../../services/picture_in_picture_service.dart';
 import '../../services/stream_service.dart';
 import '../../services/supabase_service.dart';
 import '../../services/tts_service.dart';
@@ -95,6 +96,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _watchStopwatch.stop();
       }
       _pp.setPlaying(playing);
+      unawaited(PictureInPictureService.setAutoEnterEnabled(playing));
     }));
 
     _subs.add(_player.stream.error.listen((error) {
@@ -112,6 +114,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    unawaited(PictureInPictureService.setAutoEnterEnabled(false));
     _watchStopwatch.stop();
     final durationSec = _watchStopwatch.elapsed.inSeconds;
     final posMs = _player.state.position.inMilliseconds;
@@ -464,6 +467,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             onQualityChanged: _changeQuality,
             onSettingsTap: _showSettingsSheet,
             onWordTap: _onWordTap,
+            onPictureInPictureTap: PictureInPictureService.isSupported
+                ? _enterPictureInPicture
+                : null,
             onToggleFullscreen: () => Navigator.of(routeContext).maybePop(),
             onBackTap: () => Navigator.of(routeContext).maybePop(),
           ),
@@ -486,6 +492,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _seekToLineStart() {
     final l = _pp.currentEnglishLine;
     if (l != null) _player.seek(Duration(milliseconds: l.startMs));
+  }
+
+  Future<void> _enterPictureInPicture() async {
+    final entered = await PictureInPictureService.enter();
+    if (!entered && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Режим «Картинка в картинке» недоступен')),
+      );
+    }
   }
 
   void _addCurrentPhrase() {
@@ -802,6 +817,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       onQualityChanged: _changeQuality,
       onSettingsTap: _showSettingsSheet,
       onWordTap: _onWordTap,
+      onPictureInPictureTap:
+          PictureInPictureService.isSupported ? _enterPictureInPicture : null,
       onToggleFullscreen: _enterFullscreen,
       onBackTap: () => Navigator.of(context).maybePop(),
     );
@@ -864,8 +881,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             leading: Text(
               _fmt(line.startMs),
-              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                  color: cs.primary, fontWeight: FontWeight.w600),
+              style: Theme.of(ctx)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: cs.primary, fontWeight: FontWeight.w600),
             ),
             title: Text(
               line.text,
@@ -1058,6 +1077,7 @@ class _VideoSurface extends StatelessWidget {
     required this.onSettingsTap,
     required this.onWordTap,
     required this.onToggleFullscreen,
+    required this.onPictureInPictureTap,
     required this.onBackTap,
   });
 
@@ -1070,6 +1090,7 @@ class _VideoSurface extends StatelessWidget {
   final VoidCallback onSettingsTap;
   final void Function(String word, SubtitleLine line) onWordTap;
   final VoidCallback onToggleFullscreen;
+  final VoidCallback? onPictureInPictureTap;
   final VoidCallback onBackTap;
 
   @override
@@ -1121,6 +1142,7 @@ class _VideoSurface extends StatelessWidget {
                       onToggleFullscreen: onToggleFullscreen,
                       onSettingsTap: onSettingsTap,
                       onBackTap: onBackTap,
+                      onPictureInPictureTap: onPictureInPictureTap,
                       qualities: pp.availableQualities,
                       selectedQuality: pp.selectedQuality,
                       onQualityChanged: onQualityChanged,
@@ -1205,7 +1227,9 @@ class _SubtitlePanel extends StatelessWidget {
                 fontStyle: FontStyle.italic,
               ),
             ),
-          if (showTranslation && englishLine != null && translation != null) ...[
+          if (showTranslation &&
+              englishLine != null &&
+              translation != null) ...[
             const SizedBox(height: 6),
             Container(
               width: double.infinity,
@@ -1493,8 +1517,10 @@ class _Chip extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: color, fontWeight: FontWeight.w600),
+            style: Theme.of(context)
+                .textTheme
+                .labelSmall
+                ?.copyWith(color: color, fontWeight: FontWeight.w600),
           ),
         ],
       ),

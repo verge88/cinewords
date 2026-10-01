@@ -5,13 +5,14 @@ import '../models/video_item.dart';
 import '../services/youtube_service.dart';
 import '../services/supabase_service.dart';
 import '../services/dictionary_service.dart';
-import '../services/open_subtitles_service.dart';
+import '../services/subdl_service.dart';
 import '../utils/vtt_parser.dart';
 import 'dart:async';
 
 
 class PlayerProvider extends ChangeNotifier {
   final YouTubeService _ytService = YouTubeService();
+  final SubdlService _subdlService = SubdlService();
 
   VideoItem? _currentVideo;
   List<SubtitleLine> _englishSubs = [];
@@ -62,7 +63,7 @@ class PlayerProvider extends ChangeNotifier {
       if (video.id.isNotEmpty) _currentVideo = video;
     }
 
-    // Для фильмов (vidapi) загружаем субтитры из OpenSubtitles
+    // Для фильмов (vidapi) загружаем субтитры из SubDL.
     if (video.sourceType == 'vidapi') {
       await _loadMovieSubtitles(video);
       return;
@@ -189,7 +190,7 @@ class PlayerProvider extends ChangeNotifier {
     }
   }
 
-  /// Загрузка субтитров для фильмов через OpenSubtitles API
+  /// Загрузка субтитров для фильмов через SubDL API.
   Future<void> _loadMovieSubtitles(
     VideoItem video,
   ) async {
@@ -276,11 +277,11 @@ class PlayerProvider extends ChangeNotifier {
       }
     }
 
-    // OpenSubtitles: сначала TMDB, затем IMDb.
+    // SubDL: сначала TMDB, затем IMDb.
     if (_englishSubs.isEmpty) {
       try {
         final content =
-            await OpenSubtitlesService.fetchSubtitle(
+            await _subdlService.fetchSubtitle(
           tmdbId: tmdbId,
           imdbId: imdbId,
           language: 'en',
@@ -297,7 +298,7 @@ class PlayerProvider extends ChangeNotifier {
           debugPrint(
             '[MovieSubs] Loaded '
             '${_englishSubs.length} EN lines '
-            'from OpenSubtitles',
+            'from SubDL',
           );
         }
       } catch (error, stackTrace) {
@@ -316,8 +317,9 @@ class PlayerProvider extends ChangeNotifier {
         _englishSubs,
       ).catchError((_) {});
     } else {
-      _subtitleError =
-          'Английские реплики для этого фильма не найдены';
+      _subtitleError = _subdlService.isConfigured
+          ? 'Английские реплики для этого фильма не найдены в SubDL'
+          : 'Для загрузки реплик нужен ключ SubDL';
     }
 
     _isLoadingSubs = false;
@@ -397,10 +399,10 @@ class PlayerProvider extends ChangeNotifier {
       }
     }
 
-    // OpenSubtitles: TMDB с fallback на IMDb.
+    // SubDL: TMDB с fallback на IMDb.
     try {
       final content =
-          await OpenSubtitlesService.fetchSubtitle(
+          await _subdlService.fetchSubtitle(
         tmdbId: tmdbId,
         imdbId: imdbId,
         language: 'ru',
@@ -417,7 +419,7 @@ class PlayerProvider extends ChangeNotifier {
         debugPrint(
           '[MovieSubs] Loaded '
           '${_russianSubs.length} RU lines '
-          'from OpenSubtitles',
+          'from SubDL',
         );
 
         if (_russianSubs.isNotEmpty) {
@@ -770,6 +772,7 @@ class PlayerProvider extends ChangeNotifier {
   @override
   void dispose() {
     _ytService.dispose();
+    _subdlService.dispose();
     super.dispose();
   }
 }

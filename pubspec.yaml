@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   http: ^1.6.0
+  archive: ^4.0.9
   # State management
   provider: ^6.1.2
 

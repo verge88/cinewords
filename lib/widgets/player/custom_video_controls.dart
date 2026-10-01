@@ -28,6 +28,7 @@ class CustomVideoControls extends StatefulWidget {
     required this.onToggleFullscreen,
     required this.onSettingsTap,
     required this.onBackTap,
+    this.onPictureInPictureTap,
     this.qualities = const <String>[],
     this.selectedQuality,
     this.onQualityChanged,
@@ -50,6 +51,7 @@ class CustomVideoControls extends StatefulWidget {
   final VoidCallback onToggleFullscreen;
   final VoidCallback onSettingsTap;
   final VoidCallback onBackTap;
+  final VoidCallback? onPictureInPictureTap;
 
   /// Доступные разрешения и текущее (null == авто).
   final List<String> qualities;
@@ -413,6 +415,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls> {
           title: widget.title,
           metrics: m,
           onBackTap: widget.onBackTap,
+          onPictureInPictureTap: widget.onPictureInPictureTap,
         ),
         const Spacer(),
         _CenterControls(
@@ -563,11 +566,13 @@ class _TopBar extends StatelessWidget {
     required this.title,
     required this.metrics,
     required this.onBackTap,
+    this.onPictureInPictureTap,
   });
 
   final String title;
   final _ControlMetrics metrics;
   final VoidCallback onBackTap;
+  final VoidCallback? onPictureInPictureTap;
 
   @override
   Widget build(BuildContext context) {
@@ -605,12 +610,22 @@ class _TopBar extends StatelessWidget {
                     color: Colors.white,
                     fontSize: metrics.titleSize,
                     fontWeight: FontWeight.w600,
-                    shadows: const [Shadow(blurRadius: 6, color: Colors.black54)],
+                    shadows: const [
+                      Shadow(blurRadius: 6, color: Colors.black54)
+                    ],
                   ),
                 ),
               ),
             ),
-            SizedBox(width: metrics.glassButton),
+            if (onPictureInPictureTap != null)
+              _GlassButton(
+                size: metrics.glassButton,
+                icon: Icons.picture_in_picture_alt_rounded,
+                tooltip: 'Картинка в картинке',
+                onTap: onPictureInPictureTap!,
+              )
+            else
+              SizedBox(width: metrics.glassButton),
           ],
         ),
       ),
@@ -844,7 +859,9 @@ class _BottomBar extends StatelessWidget {
               children: [
                 _GlassButton(
                   size: metrics.glassButton,
-                  icon: isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  icon: isPlaying
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
                   tooltip: isPlaying ? 'Пауза' : 'Играть',
                   onTap: onPlayPause,
                 ),
@@ -964,7 +981,9 @@ class _SeekBadge extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                forward ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
+                forward
+                    ? Icons.fast_forward_rounded
+                    : Icons.fast_rewind_rounded,
                 color: Colors.white,
                 size: 18,
               ),

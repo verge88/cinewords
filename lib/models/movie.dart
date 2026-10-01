@@ -13,7 +13,7 @@ class Movie extends Equatable {
 
   /// IMDb ID в формате tt1234567.
   ///
-  /// Используется VidSpark и OpenSubtitles.
+  /// Используется VidSpark и SubDL.
   final String? imdbId;
 
   /// TMDB ID.
