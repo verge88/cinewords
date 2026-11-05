@@ -21,6 +21,9 @@ class VideoItem extends Equatable {
   /// vidsrc.xyz / 2embed (там IMDb стабильнее TMDB). Не сохраняется в БД,
   /// проставляется только когда фильм пришёл из каталога Kinopoisk.
   final String? imdbId;
+  final int? seasonNumber;
+  final int? episodeNumber;
+  bool get isEpisode => seasonNumber != null && episodeNumber != null;
 
   /// Прямой URL файла английских субтитров (.srt/.vtt). Используется
   /// для источников без TMDB id (например, Internet Archive), где
@@ -37,6 +40,8 @@ class VideoItem extends Equatable {
     this.sourceType = 'youtube',
     this.videoUrl,
     this.imdbId,
+    this.seasonNumber,
+    this.episodeNumber,
     this.subtitleUrl,
     this.subtitleUrlRu,
     this.description,
@@ -64,6 +69,8 @@ class VideoItem extends Equatable {
       sourceType: sourceType ?? this.sourceType,
       videoUrl: videoUrl ?? this.videoUrl,
       imdbId: imdbId,
+      seasonNumber: seasonNumber,
+      episodeNumber: episodeNumber,
       subtitleUrl: subtitleUrl ?? this.subtitleUrl,
       subtitleUrlRu: subtitleUrlRu ?? this.subtitleUrlRu,
       description: description,
@@ -88,8 +95,10 @@ class VideoItem extends Equatable {
       videoUrl: json['video_url'],
       description: json['description'],
       thumbnailUrl: json['thumbnail_url'],
-      channelName: json['channel_name'] ?? json['author'], // Fallback if still named old way in some rows
-      durationSec: json['duration_sec'] ?? ((json['duration_ms'] ?? json['duration_seconds'] ?? 0) ~/ 1000),
+      channelName: json['channel_name'] ??
+          json['author'], // Fallback if still named old way in some rows
+      durationSec: json['duration_sec'] ??
+          ((json['duration_ms'] ?? json['duration_seconds'] ?? 0) ~/ 1000),
       difficulty: json['difficulty'] ?? 'intermediate',
       category: json['category'] ?? 'general',
       keywords: List<String>.from(json['keywords'] ?? json['tags'] ?? []),
@@ -120,7 +129,7 @@ class VideoItem extends Equatable {
     final m = d.inMinutes.remainder(60);
     final s = d.inSeconds.remainder(60);
     if (h > 0) return '${h}h ${m}m';
-    return '${m}:${s.toString().padLeft(2, '0')}';
+    return '$m:${s.toString().padLeft(2, '0')}';
   }
 
   String get difficultyLabel {
@@ -159,4 +168,4 @@ class VideoItem extends Equatable {
 
   @override
   List<Object?> get props => [id, youtubeId];
-}
+}

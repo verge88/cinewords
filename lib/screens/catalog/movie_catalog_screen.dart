@@ -18,18 +18,23 @@ import 'searxng_video_tab.dart';
 /// в отдельный виджет [SearxngVideoTab].
 enum CatalogSource { kinopoisk, archive, searxng }
 
+enum CatalogMediaType { movies, series }
+
 class MovieCatalogScreen extends StatefulWidget {
-  const MovieCatalogScreen({super.key});
+  const MovieCatalogScreen({super.key, this.catalogService});
+  final KinopoiskService? catalogService;
 
   @override
   State<MovieCatalogScreen> createState() => _MovieCatalogScreenState();
 }
 
 class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
-  final KinopoiskService _kinopoisk = KinopoiskService();
+  late final KinopoiskService _kinopoisk;
   final ArchiveOrgService _archive = ArchiveOrgService();
   final TextEditingController _searchController = TextEditingController();
   CatalogSource _source = CatalogSource.kinopoisk;
+  CatalogMediaType _mediaType = CatalogMediaType.movies;
+  int _requestGeneration = 0;
   List<Movie> _movies = [];
   bool _isLoading = true;
   String? _error;
@@ -62,22 +67,26 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
   }
 
   Future<List<Movie>> _trending() => _source == CatalogSource.kinopoisk
-      ? _kinopoisk.getTrendingMovies()
+      ? _kinopoisk.getTrendingMovies(
+          series: _mediaType == CatalogMediaType.series)
       : _archive.getTrendingMovies();
 
   Future<List<Movie>> _search(String q) => _source == CatalogSource.kinopoisk
-      ? _kinopoisk.searchMovies(q)
+      ? _kinopoisk.searchMovies(q,
+          series: _mediaType == CatalogMediaType.series)
       : _archive.searchMovies(q);
 
   @override
   void initState() {
     super.initState();
+    _kinopoisk = widget.catalogService ?? KinopoiskService();
     _loadTrending();
   }
 
   Future<void> _loadTrending() async {
     // На вкладке SearXNG каталог фильмов не грузим — данные там свои.
     if (_isSearxng) return;
+    final generation = ++_requestGeneration;
 
     setState(() {
       _isLoading = true;
@@ -85,14 +94,14 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
     });
     try {
       final movies = await _trending();
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         setState(() {
           _movies = movies;
           _isLoading = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         setState(() {
           _error = e.toString();
           _isLoading = false;
@@ -106,20 +115,21 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
       _loadTrending();
       return;
     }
+    final generation = ++_requestGeneration;
     setState(() {
       _isLoading = true;
       _error = null;
     });
     try {
       final movies = await _search(query);
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         setState(() {
           _movies = movies;
           _isLoading = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         setState(() {
           _error = e.toString();
           _isLoading = false;
@@ -133,6 +143,8 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
     if (next == _source) return;
 
     _searchDebounce?.cancel();
+
+    _requestGeneration++;
 
     setState(() {
       _source = next;
@@ -157,10 +169,14 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Movies'),
+        title: const Text('Фильмы и сериалы'),
         bottom: PreferredSize(
           // Без поисковой строки каталога панель ниже.
-          preferredSize: Size.fromHeight(_isSearxng ? 56 : 116),
+          preferredSize: Size.fromHeight(_isSearxng
+              ? 56
+              : _source == CatalogSource.kinopoisk
+                  ? 176
+                  : 120),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
             child: Column(
@@ -186,11 +202,41 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
                   selected: {_source},
                   onSelectionChanged: _onSourceChanged,
                 ),
+                if (_source == CatalogSource.kinopoisk) ...[
+                  const SizedBox(height: 8),
+                  SegmentedButton<CatalogMediaType>(
+                    segments: const [
+                      ButtonSegment(
+                          value: CatalogMediaType.movies,
+                          icon: Icon(Icons.movie_outlined),
+                          label: Text('Фильмы')),
+                      ButtonSegment(
+                          value: CatalogMediaType.series,
+                          icon: Icon(Icons.tv_rounded),
+                          label: Text('Сериалы')),
+                    ],
+                    selected: {_mediaType},
+                    onSelectionChanged: (selection) {
+                      if (selection.first == _mediaType) return;
+                      _searchDebounce?.cancel();
+                      setState(() => _mediaType = selection.first);
+                      final query = _searchController.text.trim();
+                      if (query.isEmpty) {
+                        _loadTrending();
+                      } else {
+                        _searchMovies(query);
+                      }
+                    },
+                  ),
+                ],
                 if (!_isSearxng) ...[
                   const SizedBox(height: 8),
                   SearchBar(
                     controller: _searchController,
-                    hintText: 'Search movies...',
+                    hintText: _source == CatalogSource.kinopoisk &&
+                            _mediaType == CatalogMediaType.series
+                        ? 'Найти сериал…'
+                        : 'Найти фильм…',
                     onChanged: _onSearchChanged,
                     onSubmitted: (q) {
                       _searchDebounce?.cancel();
@@ -289,15 +335,18 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
   }
 
   Widget _buildEmpty() {
-    return const Center(
-      child: Text('No movies found'),
+    return Center(
+      child: Text(_source == CatalogSource.kinopoisk &&
+              _mediaType == CatalogMediaType.series
+          ? 'Сериалы не найдены'
+          : 'Фильмы не найдены'),
     );
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
-    _kinopoisk.dispose();
+    if (widget.catalogService == null) _kinopoisk.dispose();
     _archive.dispose();
     _searchController.dispose();
     super.dispose();
@@ -341,6 +390,13 @@ class _MovieCard extends StatelessWidget {
                 Container(color: Colors.grey[900]),
 
               // Градиент для читаемости заголовка.
+              if (movie.isSeries)
+                const Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Chip(
+                        label: Text('Сериал'),
+                        visualDensity: VisualDensity.compact)),
               DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -348,7 +404,7 @@ class _MovieCard extends StatelessWidget {
                     end: Alignment.bottomCenter,
                     colors: [
                       Colors.transparent,
-                      Colors.black.withOpacity(0.8),
+                      Colors.black.withValues(alpha: 0.8),
                     ],
                   ),
                 ),

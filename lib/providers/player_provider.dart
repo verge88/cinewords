@@ -9,10 +9,26 @@ import '../services/subdl_service.dart';
 import '../utils/vtt_parser.dart';
 import 'dart:async';
 
+enum SubtitleDisplayMode { both, english, russian, hidden }
 
 class PlayerProvider extends ChangeNotifier {
+  PlayerProvider({
+    SubdlService? subtitleService,
+    Future<List<SubtitleLine>> Function(String videoId, String language)?
+        movieSubtitleCache,
+    Future<void> Function(List<SubtitleLine>)? saveMovieSubtitles,
+  })  : _subdlService = subtitleService ?? SubdlService(),
+        _movieSubtitleCache = movieSubtitleCache ??
+            ((id, language) =>
+                SupabaseService.getSubtitles(id, language: language)),
+        _saveMovieSubtitles =
+            saveMovieSubtitles ?? SupabaseService.saveSubtitles;
+
   final YouTubeService _ytService = YouTubeService();
-  final SubdlService _subdlService = SubdlService();
+  final SubdlService _subdlService;
+  final Future<List<SubtitleLine>> Function(String, String) _movieSubtitleCache;
+  final Future<void> Function(List<SubtitleLine>) _saveMovieSubtitles;
+  int _subtitleGeneration = 0;
 
   VideoItem? _currentVideo;
   List<SubtitleLine> _englishSubs = [];
@@ -22,13 +38,15 @@ class PlayerProvider extends ChangeNotifier {
   Duration _position = Duration.zero;
   bool _isPlaying = false;
   bool _showTranslation = true;
+  SubtitleDisplayMode _subtitleDisplayMode = SubtitleDisplayMode.both;
+  SubtitleDisplayMode _lastVisibleSubtitleMode = SubtitleDisplayMode.both;
   double _playbackSpeed = 1.0;
   double _subtitleScale = 1.0;
   bool _onVideoSubtitlesEnabled = true;
   double _subtitleBottomPadding = 80.0;
   bool _isLoadingSubs = false;
   String? _subtitleError;
-  
+
   List<String> _availableQualities = [];
   String? _selectedQuality;
 
@@ -40,6 +58,10 @@ class PlayerProvider extends ChangeNotifier {
   Duration get position => _position;
   bool get isPlaying => _isPlaying;
   bool get showTranslation => _showTranslation;
+  SubtitleDisplayMode get subtitleDisplayMode => _subtitleDisplayMode;
+  bool get showEnglishSubtitles =>
+      _subtitleDisplayMode == SubtitleDisplayMode.both ||
+      _subtitleDisplayMode == SubtitleDisplayMode.english;
   double get playbackSpeed => _playbackSpeed;
   double get subtitleScale => _subtitleScale;
   bool get onVideoSubtitlesEnabled => _onVideoSubtitlesEnabled;
@@ -65,7 +87,7 @@ class PlayerProvider extends ChangeNotifier {
 
     // Для фильмов (vidapi) загружаем субтитры из SubDL.
     if (video.sourceType == 'vidapi') {
-      await _loadMovieSubtitles(video);
+      await _loadMovieSubtitles(video, _subtitleGeneration);
       return;
     }
 
@@ -118,8 +140,9 @@ class PlayerProvider extends ChangeNotifier {
   Future<void> _loadDirectSubtitles(VideoItem video) async {
     // Кэш в Supabase
     try {
-      final cached = await SupabaseService.getSubtitles(video.id, language: 'en')
-          .timeout(const Duration(seconds: 3));
+      final cached =
+          await SupabaseService.getSubtitles(video.id, language: 'en')
+              .timeout(const Duration(seconds: 3));
       if (cached.isNotEmpty) {
         _englishSubs = cached;
       }
@@ -190,290 +213,107 @@ class PlayerProvider extends ChangeNotifier {
     }
   }
 
-  /// Загрузка субтитров для фильмов через SubDL API.
-  Future<void> _loadMovieSubtitles(
-    VideoItem video,
-  ) async {
-    final tmdbId = int.tryParse(
-      video.youtubeId.trim(),
-    );
+  bool _isCurrentSubtitleRequest(VideoItem video, int generation) =>
+      generation == _subtitleGeneration && _currentVideo?.id == video.id;
 
+  /// Subtitle results stay local until their episode is still current. A slow
+  /// response from the previous episode can never replace the new transcript.
+  Future<void> _loadMovieSubtitles(VideoItem video, int generation) async {
+    final tmdbId = int.tryParse(video.youtubeId.trim());
     final imdbId = video.imdbId?.trim();
-
-    if (tmdbId == null &&
-        (imdbId == null || imdbId.isEmpty)) {
+    if (tmdbId == null && (imdbId == null || imdbId.isEmpty)) {
       _isLoadingSubs = false;
-      _subtitleError =
-          'У фильма отсутствуют TMDB и IMDb ID';
+      _subtitleError = 'Отсутствуют TMDB и IMDb ID';
       notifyListeners();
       return;
     }
-
-    debugPrint(
-      '[MovieSubs] Loading subtitles: '
-      'TMDB=$tmdbId, IMDb=$imdbId',
-    );
-
-    // Кэш английских субтитров.
-    try {
-      final cached = await SupabaseService.getSubtitles(
-        video.id,
-        language: 'en',
-      ).timeout(
-        const Duration(seconds: 3),
-      );
-
-      if (cached.isNotEmpty) {
-        _englishSubs = cached;
-
-        debugPrint(
-          '[MovieSubs] Loaded '
-          '${cached.length} EN lines from cache',
-        );
-      }
-    } catch (error) {
-      debugPrint(
-        '[MovieSubs] EN cache failed: $error',
-      );
-    }
-
-    // Прямой URL от другого провайдера, если он задан.
-    if (_englishSubs.isEmpty &&
-        video.subtitleUrl != null &&
-        video.subtitleUrl!.isNotEmpty) {
-      try {
-        final response = await _ytService.client
-            .get(
-              Uri.parse(video.subtitleUrl!),
-            )
-            .timeout(
-              const Duration(seconds: 15),
-            );
-
-        if (response.statusCode == 200) {
-          _englishSubs = VttParser.parse(
-            _decodeSubtitleBody(
-              response.bodyBytes,
-            ),
-            video.id,
-            'en',
-          );
-
-          debugPrint(
-            '[MovieSubs] Loaded '
-            '${_englishSubs.length} EN lines '
-            'from direct URL',
-          );
-        } else {
-          debugPrint(
-            '[MovieSubs] Direct EN URL returned '
-            '${response.statusCode}',
-          );
-        }
-      } catch (error) {
-        debugPrint(
-          '[MovieSubs] Direct EN failed: $error',
-        );
-      }
-    }
-
-    // SubDL: сначала TMDB, затем IMDb.
-    if (_englishSubs.isEmpty) {
-      try {
-        final content =
-            await _subdlService.fetchSubtitle(
-          tmdbId: tmdbId,
-          imdbId: imdbId,
-          language: 'en',
-        );
-
-        if (content != null &&
-            content.trim().isNotEmpty) {
-          _englishSubs = VttParser.parse(
-            content,
-            video.id,
-            'en',
-          );
-
-          debugPrint(
-            '[MovieSubs] Loaded '
-            '${_englishSubs.length} EN lines '
-            'from SubDL',
-          );
-        }
-      } catch (error, stackTrace) {
-        debugPrint(
-          '[MovieSubs] EN subtitle fetch failed: '
-          '$error',
-        );
-        debugPrintStack(stackTrace: stackTrace);
-      }
-    }
-
-    if (_englishSubs.isNotEmpty) {
-      _subtitleError = null;
-
-      SupabaseService.saveSubtitles(
-        _englishSubs,
-      ).catchError((_) {});
-    } else {
-      _subtitleError = _subdlService.isConfigured
-          ? 'Английские реплики для этого фильма не найдены в SubDL'
-          : 'Для загрузки реплик нужен ключ SubDL';
-    }
-
+    var english = await _findMovieSubtitles(video, 'en');
+    if (!_isCurrentSubtitleRequest(video, generation)) return;
+    _englishSubs = english;
+    _subtitleError = english.isNotEmpty
+        ? null
+        : _subdlService.isConfigured
+            ? 'Английские реплики для ${video.isEpisode ? 'этой серии' : 'этого фильма'} не найдены в SubDL'
+            : 'Для загрузки реплик нужен ключ SubDL';
     _isLoadingSubs = false;
+    if (english.isNotEmpty) _cacheMovieSubtitles(english);
     notifyListeners();
-
-    // Русскую дорожку загружаем после английской.
-    unawaited(
-      _loadMovieRussianSubs(
-        video,
-        tmdbId,
-        imdbId,
-      ),
-    );
+    unawaited(_loadMovieRussianSubs(video, generation, english));
   }
 
-
-  /// Загрузка русских субтитров для фильма
-  Future<void> _loadMovieRussianSubs(
-    VideoItem video,
-    int? tmdbId,
-    String? imdbId,
-  ) async {
-    // Кэш русских субтитров.
+  Future<List<SubtitleLine>> _findMovieSubtitles(
+      VideoItem video, String language) async {
     try {
-      final cached = await SupabaseService.getSubtitles(
-        video.id,
-        language: 'ru',
-      ).timeout(
-        const Duration(seconds: 3),
-      );
-
-      if (cached.isNotEmpty) {
-        _russianSubs = cached;
-        notifyListeners();
-        return;
-      }
+      final cached = await _movieSubtitleCache(video.id, language)
+          .timeout(const Duration(seconds: 3));
+      if (cached.isNotEmpty) return cached;
     } catch (error) {
-      debugPrint(
-        '[MovieSubs] RU cache failed: $error',
-      );
+      debugPrint('[MovieSubs] $language cache unavailable: $error');
     }
-
-    // Прямая RU-дорожка, если присутствует.
-    if (video.subtitleUrlRu != null &&
-        video.subtitleUrlRu!.isNotEmpty) {
+    final direct = language == 'en' ? video.subtitleUrl : video.subtitleUrlRu;
+    if (direct != null && direct.isNotEmpty) {
       try {
         final response = await _ytService.client
-            .get(
-              Uri.parse(video.subtitleUrlRu!),
-            )
-            .timeout(
-              const Duration(seconds: 15),
-            );
-
+            .get(Uri.parse(direct))
+            .timeout(const Duration(seconds: 15));
         if (response.statusCode == 200) {
-          _russianSubs = VttParser.parse(
-            _decodeSubtitleBody(
-              response.bodyBytes,
-            ),
-            video.id,
-            'ru',
-          );
-
-          if (_russianSubs.isNotEmpty) {
-            SupabaseService.saveSubtitles(
-              _russianSubs,
-            ).catchError((_) {});
-
-            notifyListeners();
-            return;
-          }
+          final lines = VttParser.parse(
+              _decodeSubtitleBody(response.bodyBytes), video.id, language);
+          if (lines.isNotEmpty) return lines;
         }
       } catch (error) {
         debugPrint(
-          '[MovieSubs] Direct RU failed: $error',
-        );
+            '[MovieSubs] Direct $language subtitles unavailable: $error');
       }
     }
-
-    // SubDL: TMDB с fallback на IMDb.
     try {
-      final content =
-          await _subdlService.fetchSubtitle(
-        tmdbId: tmdbId,
-        imdbId: imdbId,
-        language: 'ru',
+      final content = await _subdlService.fetchSubtitle(
+        tmdbId: int.tryParse(video.youtubeId.trim()),
+        imdbId: video.imdbId,
+        language: language,
+        seasonNumber: video.seasonNumber,
+        episodeNumber: video.episodeNumber,
       );
-
-      if (content != null &&
-          content.trim().isNotEmpty) {
-        _russianSubs = VttParser.parse(
-          content,
-          video.id,
-          'ru',
-        );
-
-        debugPrint(
-          '[MovieSubs] Loaded '
-          '${_russianSubs.length} RU lines '
-          'from SubDL',
-        );
-
-        if (_russianSubs.isNotEmpty) {
-          SupabaseService.saveSubtitles(
-            _russianSubs,
-          ).catchError((_) {});
-
-          notifyListeners();
-          return;
-        }
+      if (content != null && content.trim().isNotEmpty) {
+        return VttParser.parse(content, video.id, language);
       }
-    } catch (error, stackTrace) {
-      debugPrint(
-        '[MovieSubs] RU subtitle fetch failed: '
-        '$error',
-      );
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
+      debugPrint('[MovieSubs] $language subtitles unavailable: $error');
     }
+    return [];
+  }
 
-    // Если русской дорожки нет, переводим английскую.
-    if (_englishSubs.isNotEmpty &&
-        _russianSubs.isEmpty) {
-      debugPrint(
-        '[MovieSubs] RU not found; '
-        'starting automatic translation',
-      );
+  void _cacheMovieSubtitles(List<SubtitleLine> subtitles) {
+    unawaited(_saveMovieSubtitles(subtitles).catchError((Object _) {}));
+  }
 
-      _isAutoTranslating = true;
+  Future<void> _loadMovieRussianSubs(
+      VideoItem video, int generation, List<SubtitleLine> english) async {
+    final russian = await _findMovieSubtitles(video, 'ru');
+    if (!_isCurrentSubtitleRequest(video, generation)) return;
+    if (russian.isNotEmpty) {
+      _russianSubs = russian;
+      _cacheMovieSubtitles(russian);
       notifyListeners();
-
-      try {
-        _russianSubs =
-            await DictionaryService.translateSubtitles(
-          _englishSubs,
-        );
-
-        if (_russianSubs.isNotEmpty) {
-          SupabaseService.saveSubtitles(
-            _russianSubs,
-          ).catchError((_) {});
-        }
-      } catch (error, stackTrace) {
-        debugPrint(
-          '[MovieSubs] Auto-translation failed: '
-          '$error',
-        );
-        debugPrintStack(stackTrace: stackTrace);
-      } finally {
+      return;
+    }
+    if (english.isEmpty) return;
+    _isAutoTranslating = true;
+    notifyListeners();
+    try {
+      final translated = await DictionaryService.translateSubtitles(english);
+      if (!_isCurrentSubtitleRequest(video, generation)) return;
+      _russianSubs = translated;
+      if (translated.isNotEmpty) _cacheMovieSubtitles(translated);
+    } catch (error) {
+      debugPrint('[MovieSubs] Auto-translation unavailable: $error');
+    } finally {
+      if (_isCurrentSubtitleRequest(video, generation)) {
         _isAutoTranslating = false;
         notifyListeners();
       }
     }
   }
-
 
   bool _isAutoTranslating = false;
   bool get isAutoTranslating => _isAutoTranslating;
@@ -551,13 +391,14 @@ class PlayerProvider extends ChangeNotifier {
     }
   }
 
-
-    /// Синхронно подготавливает состояние для нового видео.
+  /// Синхронно подготавливает состояние для нового видео.
   ///
   /// Вызывается сразу при открытии PlayerScreen, чтобы интерфейс не показывал
   /// субтитры, позицию и последнюю реплику предыдущего видео, пока загружается
   /// новый видеопоток.
-  void prepareVideo(VideoItem video, {bool notify = true, bool resetQualities = true}) {
+  void prepareVideo(VideoItem video,
+      {bool notify = true, bool resetQualities = true}) {
+    _subtitleGeneration++;
     _videoScale = 1.0;
     _videoFit = BoxFit.contain;
     _controlsVisible = true;
@@ -588,7 +429,6 @@ class PlayerProvider extends ChangeNotifier {
       notifyListeners();
     }
   }
-
 
   /// Быстрый поиск активной строки за O(log n) бинарным поиском.
   /// Сначала пробует hot-path: предыдущий индекс / следующий за ним
@@ -644,7 +484,18 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   void toggleTranslation() {
-    _showTranslation = !_showTranslation;
+    setSubtitleDisplayMode(_showTranslation
+        ? SubtitleDisplayMode.english
+        : SubtitleDisplayMode.both);
+  }
+
+  void setSubtitleDisplayMode(SubtitleDisplayMode mode) {
+    if (_subtitleDisplayMode == mode) return;
+    _subtitleDisplayMode = mode;
+    _onVideoSubtitlesEnabled = mode != SubtitleDisplayMode.hidden;
+    _showTranslation =
+        mode == SubtitleDisplayMode.both || mode == SubtitleDisplayMode.russian;
+    if (_onVideoSubtitlesEnabled) _lastVisibleSubtitleMode = mode;
     notifyListeners();
   }
 
@@ -659,8 +510,9 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   void toggleOnVideoSubtitles() {
-    _onVideoSubtitlesEnabled = !_onVideoSubtitlesEnabled;
-    notifyListeners();
+    setSubtitleDisplayMode(_onVideoSubtitlesEnabled
+        ? SubtitleDisplayMode.hidden
+        : _lastVisibleSubtitleMode);
   }
 
   void setSubtitleBottomPadding(double p) {
@@ -717,7 +569,7 @@ class PlayerProvider extends ChangeNotifier {
     }
   }
 
-    // ─────────────────── масштаб видео и видимость интерфейса ───────────────────
+  // ─────────────────── масштаб видео и видимость интерфейса ───────────────────
 
   static const double minVideoScale = 1.0;
   static const double maxVideoScale = 3.0;
@@ -768,9 +620,9 @@ class PlayerProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-
   @override
   void dispose() {
+    _subtitleGeneration++;
     _ytService.dispose();
     _subdlService.dispose();
     super.dispose();

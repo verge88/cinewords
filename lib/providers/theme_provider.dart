@@ -3,54 +3,83 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum AppThemeMode { system, light, dark, monochrome }
 
+enum AppColorPalette { systemDynamic, violet, ocean, forest, sunset }
+
+extension AppColorPaletteX on AppColorPalette {
+  Color get seedColor => switch (this) {
+        AppColorPalette.systemDynamic => const Color(0xFF6750A4),
+        AppColorPalette.violet => const Color(0xFF6750A4),
+        AppColorPalette.ocean => const Color(0xFF00639B),
+        AppColorPalette.forest => const Color(0xFF386A20),
+        AppColorPalette.sunset => const Color(0xFF9C4232),
+      };
+}
+
 class ThemeProvider extends ChangeNotifier {
   static const String _themeKey = 'preferred_theme_mode';
+  static const String _paletteKey = 'preferred_color_palette';
+
   AppThemeMode _themeMode = AppThemeMode.system;
+  AppColorPalette _colorPalette = AppColorPalette.systemDynamic;
 
   ThemeProvider() {
-    _loadTheme();
+    _loadPreferences();
   }
 
   AppThemeMode get themeMode => _themeMode;
-
-  ThemeMode get flutterThemeMode {
-    switch (_themeMode) {
-      case AppThemeMode.light:
-        return ThemeMode.light;
-      case AppThemeMode.dark:
-        return ThemeMode.dark;
-      case AppThemeMode.monochrome:
-        return ThemeMode.dark; // We'll handle monochrome by overriding the theme
-      case AppThemeMode.system:
-      default:
-        return ThemeMode.system;
-    }
-  }
+  AppColorPalette get colorPalette => _colorPalette;
+  Color get seedColor => _colorPalette.seedColor;
 
   bool get isMonochrome => _themeMode == AppThemeMode.monochrome;
 
-  void setThemeMode(AppThemeMode mode) async {
+  ThemeMode get flutterThemeMode => switch (_themeMode) {
+        AppThemeMode.light => ThemeMode.light,
+        AppThemeMode.dark => ThemeMode.dark,
+        AppThemeMode.monochrome => ThemeMode.dark,
+        AppThemeMode.system => ThemeMode.system,
+      };
+
+  Future<void> setThemeMode(AppThemeMode mode) async {
     if (_themeMode == mode) return;
     _themeMode = mode;
     notifyListeners();
-    
+
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeKey, mode.name);
   }
 
-  Future<void> _loadTheme() async {
+  Future<void> setColorPalette(AppColorPalette palette) async {
+    if (_colorPalette == palette) return;
+    _colorPalette = palette;
+    notifyListeners();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_paletteKey, palette.name);
+  }
+
+  Future<void> _loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedMode = prefs.getString(_themeKey);
+      final savedPalette = prefs.getString(_paletteKey);
+
       if (savedMode != null) {
         _themeMode = AppThemeMode.values.firstWhere(
-          (e) => e.name == savedMode,
+          (value) => value.name == savedMode,
           orElse: () => AppThemeMode.system,
         );
-        notifyListeners();
       }
+
+      if (savedPalette != null) {
+        _colorPalette = AppColorPalette.values.firstWhere(
+          (value) => value.name == savedPalette,
+          orElse: () => AppColorPalette.systemDynamic,
+        );
+      }
+
+      notifyListeners();
     } catch (_) {
-      // Ignore if prefs fail
+      // Оставляем безопасные значения по умолчанию, если prefs недоступны.
     }
   }
 }

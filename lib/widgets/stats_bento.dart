@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../models/user_progress.dart';
 
-/// Bento-сетка статистики 2x2 в едином тёмном стиле.
-/// Используется на экране профиля.
 class StatsBento extends StatelessWidget {
   final UserProgress progress;
   final int newCount;
@@ -17,6 +16,8 @@ class StatsBento extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+
     return Column(
       children: [
         Row(
@@ -26,7 +27,7 @@ class StatsBento extends StatelessWidget {
                 icon: Icons.bolt_rounded,
                 label: 'Сегодня слов',
                 value: '${progress.todayWords}',
-                color: const Color(0xFF7C6CFF),
+                accent: cs.primary,
               ),
             ),
             const SizedBox(width: 12),
@@ -35,7 +36,7 @@ class StatsBento extends StatelessWidget {
                 icon: Icons.history_toggle_off_rounded,
                 label: 'К повтору',
                 value: '${progress.wordsToReview}',
-                color: const Color(0xFFFFB74D),
+                accent: cs.tertiary,
               ),
             ),
           ],
@@ -48,8 +49,7 @@ class StatsBento extends StatelessWidget {
                 icon: Icons.school_rounded,
                 label: 'Изучено',
                 value: '${progress.totalWordsLearned}',
-                color: const Color(0xFF4CAF50),
-                valueColorOverride: const Color(0xFF66BB6A),
+                accent: cs.secondary,
               ),
             ),
             const SizedBox(width: 12),
@@ -58,7 +58,7 @@ class StatsBento extends StatelessWidget {
                 icon: Icons.psychology_rounded,
                 label: 'В процессе',
                 value: '${learningCount + newCount}',
-                color: const Color(0xFF00BFA5),
+                accent: cs.primary,
               ),
             ),
           ],
@@ -68,42 +68,33 @@ class StatsBento extends StatelessWidget {
   }
 }
 
-/// Одна плитка bento — тёмный фон, цветная иконка, крупное значение.
 class BentoTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
-  final Color color;
-  final Color? valueColorOverride;
+  final Color accent;
 
   const BentoTile({
     super.key,
     required this.icon,
     required this.label,
     required this.value,
-    required this.color,
-    this.valueColorOverride,
+    required this.accent,
   });
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    final Color bg = isDark ? const Color(0xFF16151C) : cs.surfaceContainerLow;
-    final Color fg = isDark ? Colors.white : cs.onSurface;
-    final Color fgDim =
-        isDark ? Colors.white.withOpacity(0.6) : cs.onSurfaceVariant;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
       decoration: BoxDecoration(
-        color: bg,
+        color: cs.surfaceContainerLow,
         borderRadius: BorderRadius.circular(22),
-        border: isDark
-            ? Border.all(color: Colors.white.withOpacity(0.07))
-            : Border.all(color: cs.outlineVariant.withOpacity(0.25)),
+        border: Border.all(
+          color: cs.outlineVariant.withValues(alpha: 0.45),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -112,26 +103,26 @@ class BentoTile extends StatelessWidget {
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: color.withOpacity(isDark ? 0.16 : 0.15),
+              color: accent.withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: color, size: 20),
+            child: Icon(icon, color: accent, size: 20),
           ),
           const SizedBox(height: 10),
           Text(
             value,
-            style: tt.headlineSmall?.copyWith(
-              color: valueColorOverride != null && isDark
-                  ? valueColorOverride
-                  : fg,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              color: cs.onSurface,
               fontWeight: FontWeight.w800,
-              height: 1.0,
+              height: 1,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 3),
           Text(
             label,
-            style: tt.bodySmall?.copyWith(color: fgDim),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+            ),
           ),
         ],
       ),

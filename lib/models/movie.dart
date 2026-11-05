@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 
 import 'video_item.dart';
+import 'series_episode.dart';
 
 class Movie extends Equatable {
   final int id;
@@ -10,6 +11,8 @@ class Movie extends Equatable {
   final String backdropUrl;
   final String releaseDate;
   final double voteAverage;
+  final bool isSeries;
+  final List<SeriesSeason> seasons;
 
   /// IMDb ID в формате tt1234567.
   ///
@@ -36,6 +39,8 @@ class Movie extends Equatable {
     required this.backdropUrl,
     required this.releaseDate,
     required this.voteAverage,
+    this.isSeries = false,
+    this.seasons = const [],
     this.imdbId,
     this.tmdbId,
     this.archiveId,
@@ -47,13 +52,17 @@ class Movie extends Equatable {
     final poster = json['poster'] as Map<String, dynamic>?;
     final backdrop = json['backdrop'] as Map<String, dynamic>?;
     final externalId = json['externalId'] as Map<String, dynamic>?;
+    final seasons = (json['seasonsInfo'] as List? ?? [])
+        .whereType<Map>()
+        .map((s) => SeriesSeason.fromJson(Map<String, dynamic>.from(s)))
+        .where((s) => s.number > 0)
+        .toList()
+      ..sort((a, b) => a.number.compareTo(b.number));
 
     double bestRating() {
-      final kinopoisk =
-          (rating?['kp'] as num?)?.toDouble() ?? 0;
+      final kinopoisk = (rating?['kp'] as num?)?.toDouble() ?? 0;
 
-      final imdb =
-          (rating?['imdb'] as num?)?.toDouble() ?? 0;
+      final imdb = (rating?['imdb'] as num?)?.toDouble() ?? 0;
 
       return kinopoisk > 0 ? kinopoisk : imdb;
     }
@@ -63,20 +72,19 @@ class Movie extends Equatable {
       title: (json['name'] as String?)?.isNotEmpty == true
           ? json['name'] as String
           : (json['alternativeName'] as String? ?? ''),
-      overview:
-          json['description'] as String? ??
+      overview: json['description'] as String? ??
           json['shortDescription'] as String? ??
           '',
       posterUrl:
-          poster?['url'] as String? ??
-          poster?['previewUrl'] as String? ??
-          '',
+          poster?['url'] as String? ?? poster?['previewUrl'] as String? ?? '',
       backdropUrl:
-          backdrop?['url'] as String? ??
-          poster?['url'] as String? ??
-          '',
+          backdrop?['url'] as String? ?? poster?['url'] as String? ?? '',
       releaseDate: json['year']?.toString() ?? '',
       voteAverage: bestRating(),
+      isSeries: json['isSeries'] == true ||
+          const ['tv-series', 'animated-series'].contains(json['type']) ||
+          seasons.isNotEmpty,
+      seasons: seasons,
       imdbId: externalId?['imdb'] as String?,
       tmdbId: (externalId?['tmdb'] as num?)?.toInt(),
     );
@@ -103,18 +111,27 @@ class Movie extends Equatable {
     return _vidSparkId.isNotEmpty;
   }
 
-  VideoItem toVideoItem() {
+  VideoItem toVideoItem({EpisodeSelection? episode}) {
     final vidSparkId = _vidSparkId;
+    final selected = isSeries ? episode ?? const EpisodeSelection() : null;
+    if (selected != null && !selected.isValid) {
+      throw ArgumentError.value(
+          episode, 'episode', 'Season and episode must be positive');
+    }
 
     return VideoItem(
-      id: 'kp_movie_$id',
+      id: selected == null
+          ? 'kp_movie_$id'
+          : 'kp_tv_${id}_s${selected.season}_e${selected.episode}',
 
       // PlayerProvider использует это поле как TMDB ID
       // при загрузке субтитров фильма.
       youtubeId: tmdbId?.toString() ?? '',
 
       imdbId: imdbId,
-      title: title,
+      title: selected == null ? title : '$title · ${selected.code}',
+      seasonNumber: selected?.season,
+      episodeNumber: selected?.episode,
 
       // Оставляем vidapi для совместимости с PlayerProvider:
       // при таком sourceType загружаются субтитры фильма.
@@ -124,7 +141,9 @@ class Movie extends Equatable {
           ? null
           : Uri.https(
               'vidspark.to',
-              '/movie/$vidSparkId',
+              selected == null
+                  ? '/movie/$vidSparkId'
+                  : '/tv/$vidSparkId/${selected.season}/${selected.episode}',
               const {
                 'theme': '7C3AED',
               },
@@ -143,5 +162,7 @@ class Movie extends Equatable {
         imdbId,
         tmdbId,
         archiveId,
+        isSeries,
+        seasons,
       ];
 }

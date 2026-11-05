@@ -1,4 +1,5 @@
 import '../models/movie.dart';
+import '../models/series_episode.dart';
 
 class VidsrcService {
   static const String host = 'vidsrcme.ru';
@@ -22,6 +23,7 @@ class VidsrcService {
     Movie movie, {
     double? startAt,
     bool autoplay = false,
+    EpisodeSelection? episode,
   }) {
     final id = movieId(movie);
 
@@ -31,9 +33,16 @@ class VidsrcService {
       );
     }
 
+    final selected = episode ?? const EpisodeSelection();
+    if (movie.isSeries && !selected.isValid) {
+      throw ArgumentError.value(
+          episode, 'episode', 'Season and episode must be positive');
+    }
     return Uri.https(
       host,
-      '/embed/movie/$id',
+      movie.isSeries
+          ? '/embed/tv/$id/${selected.season}/${selected.episode}'
+          : '/embed/movie/$id',
       {
         'autoplay': autoplay ? '1' : '0',
         'ds_lang': 'en,ru',

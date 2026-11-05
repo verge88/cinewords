@@ -9,8 +9,10 @@ class SubdlService {
   SubdlService({http.Client? client, String? apiKey})
       : _client = client ?? http.Client(),
         _ownsClient = client == null,
-        //apiKey = apiKey ?? const String.fromEnvironment('SUBDL_API_KEY');
-        apiKey = 'subdl_LufeVTUDMldYMfBnt7I-p6Q3r41Eq5kYYhaaDjg5bYA';
+        apiKey = apiKey ??
+            const String.fromEnvironment('SUBDL_API_KEY',
+                defaultValue:
+                    'subdl_LufeVTUDMldYMfBnt7I-p6Q3r41Eq5kYYhaaDjg5bYA');
 
   static const _apiBase = 'https://api.subdl.com';
   final http.Client _client;
@@ -23,7 +25,14 @@ class SubdlService {
     int? tmdbId,
     String? imdbId,
     required String language,
+    int? seasonNumber,
+    int? episodeNumber,
   }) async {
+    if ((seasonNumber == null) != (episodeNumber == null) ||
+        (seasonNumber != null && seasonNumber < 1) ||
+        (episodeNumber != null && episodeNumber < 1)) {
+      throw ArgumentError('Season and episode must both be positive');
+    }
     if (!isConfigured) {
       debugPrint('[SubDL] SUBDL_API_KEY is not configured');
       return null;
@@ -37,6 +46,8 @@ class SubdlService {
         idParameter: 'tmdb_id',
         id: '$tmdbId',
         language: language,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
       );
       if (byTmdb != null) return byTmdb;
     }
@@ -45,6 +56,8 @@ class SubdlService {
         idParameter: 'imdb_id',
         id: normalizedImdb,
         language: language,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
       );
     }
     return null;
@@ -54,11 +67,15 @@ class SubdlService {
     required String idParameter,
     required String id,
     required String language,
+    int? seasonNumber,
+    int? episodeNumber,
   }) async {
     final uri = Uri.parse('$_apiBase/api/v2/subtitles/search').replace(
       queryParameters: {
         idParameter: id,
-        'type': 'movie',
+        'type': seasonNumber == null ? 'movie' : 'tv',
+        if (seasonNumber != null) 'season_number': '$seasonNumber',
+        if (episodeNumber != null) 'episode_number': '$episodeNumber',
         'languages': language.toLowerCase(),
         'subs_per_page': '10',
         'unpack': '1',
@@ -82,7 +99,8 @@ class SubdlService {
       final candidates = subtitles.whereType<Map>().toList()
         ..sort((a, b) => _rank(a).compareTo(_rank(b)));
       for (final candidate in candidates.take(5)) {
-        final content = await _download(candidate);
+        final content = await _download(candidate,
+            seasonNumber: seasonNumber, episodeNumber: episodeNumber);
         if (content != null) return content;
       }
     } catch (error) {
@@ -102,7 +120,9 @@ class SubdlService {
     return hearingImpaired * 2 + pack;
   }
 
-  Future<String?> _download(Map candidate) async {
+  Future<String?> _download(Map candidate,
+      {int? seasonNumber, int? episodeNumber}) async {
+    final pack = candidate['full_season'] == true;
     // unpack=1 exposes a direct file URL for subtitles inside archives.
     final unpacked = candidate['unpack_files'];
     if (unpacked is List) {
@@ -114,7 +134,14 @@ class SubdlService {
             url == null) {
           continue;
         }
-        final content = await _downloadUrl(url);
+        if (!_matchesEpisode(name, seasonNumber, episodeNumber,
+            allowUnidentified: !pack && unpacked.length == 1)) {
+          continue;
+        }
+        final content = await _downloadUrl(url,
+            seasonNumber: seasonNumber,
+            episodeNumber: episodeNumber,
+            allowUnidentified: true);
         if (content != null) return content;
       }
     }
@@ -124,20 +151,38 @@ class SubdlService {
       final path = Uri.encodeComponent(nId);
       final uri = Uri.parse('$_apiBase/api/v2/subtitles/$path/download')
           .replace(queryParameters: {'format': 'file'});
-      final direct = await _downloadUrl(uri.toString());
-      if (direct != null) return direct;
+      if (!pack || seasonNumber == null) {
+        final direct = await _downloadUrl(uri.toString(),
+            seasonNumber: seasonNumber, episodeNumber: episodeNumber);
+        if (direct != null) return direct;
+      }
 
       final zipUri = uri.replace(queryParameters: {'format': 'zip'});
-      final zipped = await _downloadUrl(zipUri.toString());
+      final zipped = await _downloadUrl(zipUri.toString(),
+          seasonNumber: seasonNumber,
+          episodeNumber: episodeNumber,
+          allowUnidentified: !pack);
       if (zipped != null) return zipped;
     }
 
     final url = candidate['url']?.toString();
-    return url == null ? null : _downloadUrl(url);
+    return url == null
+        ? null
+        : _downloadUrl(url,
+            seasonNumber: seasonNumber,
+            episodeNumber: episodeNumber,
+            allowUnidentified: !pack);
   }
 
-  Future<String?> _downloadUrl(String url) async {
+  Future<String?> _downloadUrl(String url,
+      {int? seasonNumber,
+      int? episodeNumber,
+      bool allowUnidentified = true}) async {
     final uri = Uri.parse('https://dl.subdl.com').resolve(url);
+    if (!_matchesEpisode(uri.path, seasonNumber, episodeNumber,
+        allowUnidentified: true)) {
+      return null;
+    }
     if (uri.scheme != 'https' ||
         (uri.host != 'dl.subdl.com' && uri.host != 'api.subdl.com')) {
       return null;
@@ -159,8 +204,15 @@ class SubdlService {
           bytes[2] == 0x03 &&
           bytes[3] == 0x04) {
         final archive = ZipDecoder().decodeBytes(bytes);
+        final subtitleCount = archive.files
+            .where((f) => f.isFile && _isSubtitleFile(f.name.toLowerCase()))
+            .length;
         for (final file in archive.files) {
           if (!file.isFile || !_isSubtitleFile(file.name.toLowerCase())) {
+            continue;
+          }
+          if (!_matchesEpisode(file.name, seasonNumber, episodeNumber,
+              allowUnidentified: allowUnidentified && subtitleCount == 1)) {
             continue;
           }
           final content = file.readBytes();
@@ -171,6 +223,7 @@ class SubdlService {
         return null;
       }
 
+      if (seasonNumber != null && !allowUnidentified) return null;
       final decoded = _decodeText(bytes);
       return _hasTimedCues(decoded) ? decoded : null;
     } catch (error) {
@@ -181,6 +234,19 @@ class SubdlService {
 
   static bool _isSubtitleFile(String name) =>
       name.endsWith('.srt') || name.endsWith('.vtt');
+
+  static bool _matchesEpisode(String name, int? season, int? episode,
+      {required bool allowUnidentified}) {
+    if (season == null || episode == null) return true;
+    final match =
+        RegExp(r'(?:^|[^a-z0-9])s(\d+)e(\d+)(?!\d)', caseSensitive: false)
+                .firstMatch(name) ??
+            RegExp(r'(?:^|[^0-9])(\d+)x(\d+)(?!\d)', caseSensitive: false)
+                .firstMatch(name);
+    if (match == null) return allowUnidentified;
+    return int.tryParse(match.group(1)!) == season &&
+        int.tryParse(match.group(2)!) == episode;
+  }
 
   static bool _hasTimedCues(String text) =>
       RegExp(r'(?:(?:\d\d):)?\d\d:\d\d[.,]\d\d\d\s+-->').hasMatch(text);

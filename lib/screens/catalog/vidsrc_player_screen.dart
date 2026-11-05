@@ -1,32 +1,43 @@
 import 'dart:convert';
+import 'dart:collection';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/movie.dart';
+import '../../models/series_episode.dart';
+import '../../widgets/series_episode_picker.dart';
+import '../../services/movie_embed_source.dart';
+import '../../services/movie_media_bridge.dart';
 import '../../models/subtitle_line.dart';
 import '../../models/video_item.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/vocabulary_provider.dart';
+import '../../services/tts_service.dart';
+import '../../widgets/dual_subtitles_widget.dart' show TappableSubtitleText;
+import '../../widgets/word_tap_overlay.dart';
+import '../../widgets/player/following_replica_list.dart';
+import '../../widgets/player/movie_playback_pill.dart';
 
 /// Название класса сохранено для обратной совместимости.
 ///
-/// Фактически экран теперь использует VidSpark:
-/// https://vidspark.to/movie/$id
-///
-/// Видео отображается через iframe, а CineWords получает позицию
-/// воспроизведения через VidSpark postMessage API.
+/// Видео отображается через iframe. Общий мост WebView управляет видео
+/// внутри фреймов; postMessage API источника используется как резерв.
 class VidsrcPlayerScreen extends StatefulWidget {
   final Movie movie;
 
   /// false — только видеоплеер;
   /// true — видеоплеер, управление CineWords и список реплик.
   final bool showReplicas;
+  final EpisodeSelection? initialEpisode;
 
   const VidsrcPlayerScreen({
     super.key,
     required this.movie,
     this.showReplicas = false,
+    this.initialEpisode,
   });
 
   @override
@@ -34,52 +45,127 @@ class VidsrcPlayerScreen extends StatefulWidget {
 }
 
 class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
-  static const String _vidSparkOrigin = 'https://vidspark.to';
-  static const String _themeColor = '7C3AED';
+  MovieEmbedSource _source = MovieEmbedSource.vidSrcSh;
+  int _generation = 0;
 
   InAppWebViewController? _controller;
+  late final MovieMediaBridge _mediaBridge;
+  late final String _bridgeToken;
+  bool _videoFullscreen = false;
+
+  bool get _canControl => _mediaBridge.isAvailable || _source.supportsCommands;
+  bool get _canSync =>
+      _mediaBridge.isAvailable || _source.supportsPlaybackEvents;
 
   late final PlayerProvider _playerProvider;
-  late final VideoItem _video;
+  late VideoItem _video;
+  late EpisodeSelection _episode;
 
   Duration _eventPosition = Duration.zero;
   Duration _duration = Duration.zero;
 
   bool _isPlaying = false;
   bool _playerReady = false;
+  bool _hasPlaybackPosition = false;
+  bool _wordSheetOpen = false;
 
   double _progress = 0;
   String? _error;
 
-  Uri? get _embedUri {
-    final imdbId = widget.movie.imdbId?.trim();
-    final tmdbId = widget.movie.tmdbId;
+  Uri? get _embedUri => _source.movieUri(widget.movie, episode: _episode);
 
-    final String id;
+  Future<void> _chooseEpisode() async {
+    final episode = await showSeriesEpisodePicker(context,
+        movie: widget.movie, selection: _episode);
+    if (!mounted || episode == null || episode == _episode) return;
+    _mediaBridge.reset();
+    _controller = null;
+    setState(() {
+      _episode = episode;
+      _video = widget.movie.toVideoItem(episode: episode);
+      _generation++;
+      _eventPosition = Duration.zero;
+      _duration = Duration.zero;
+      _isPlaying = false;
+      _playerReady = false;
+      _hasPlaybackPosition = false;
+      _progress = 0;
+      _error = null;
+    });
+    if (widget.showReplicas) _playerProvider.loadVideo(_video);
+  }
 
-    if (imdbId != null && imdbId.isNotEmpty) {
-      id = imdbId;
-    } else if (tmdbId != null) {
-      id = tmdbId.toString();
-    } else {
-      return null;
+  void _selectSource(MovieEmbedSource source) {
+    if (source == _source) return;
+    _mediaBridge.reset();
+    _controller = null;
+    if (widget.showReplicas) {
+      _playerProvider.setPlaying(false);
+      _playerProvider.updatePosition(Duration.zero);
     }
+    setState(() {
+      _source = source;
+      _generation++;
+      _eventPosition = Duration.zero;
+      _duration = Duration.zero;
+      _isPlaying = false;
+      _playerReady = false;
+      _hasPlaybackPosition = false;
+      _progress = 0;
+      _error = null;
+    });
+  }
 
-    return Uri.https(
-      'vidspark.to',
-      '/movie/$id',
-      const {
-        'theme': _themeColor,
-      },
+  Widget _buildSourceSelector() {
+    return PopupMenuButton<MovieEmbedSource>(
+      tooltip:
+          '\u0418\u0441\u0442\u043e\u0447\u043d\u0438\u043a: ${_source.label}',
+      icon: const Icon(Icons.dns_outlined),
+      initialValue: _source,
+      onSelected: _selectSource,
+      itemBuilder: (_) => MovieEmbedSource.values.map((source) {
+        return CheckedPopupMenuItem<MovieEmbedSource>(
+          value: source,
+          checked: source == _source,
+          child: Text(source.label),
+        );
+      }).toList(),
     );
+  }
+
+  Widget _refreshPlaceholder(Widget child) {
+    return LayoutBuilder(builder: (context, constraints) {
+      return SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: SizedBox(height: constraints.maxHeight, child: child),
+      );
+    });
   }
 
   @override
   void initState() {
     super.initState();
+    final random = Random.secure();
+    _bridgeToken = List.generate(
+            24, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
+
+    _mediaBridge = MovieMediaBridge(onState: (state) {
+      if (!mounted) return;
+      _handlePlayerEvent([
+        {
+          'source': 'vidspark-player',
+          'event': 'playerstatus',
+          'currentTime': state['currentTime'],
+          'duration': state['duration'],
+          'paused': state['paused'],
+        }
+      ]);
+    });
 
     _playerProvider = context.read<PlayerProvider>();
-    _video = widget.movie.toVideoItem();
+    _episode = widget.initialEpisode ?? const EpisodeSelection();
+    _video = widget.movie.toVideoItem(episode: _episode);
 
     if (widget.showReplicas) {
       _playerProvider.prepareVideo(
@@ -92,9 +178,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         _playerProvider.loadVideo(_video);
       });
 
-      // Позиция реплик обновляется только по currentTime от VidSpark.
-      // Локальный таймер продолжал идти во время стартовой буферизации,
-      // из-за чего реплики опережали ещё не начавшийся видеоряд.
+      // Реплики следуют за фактическим currentTime видео, включая буферизацию.
     }
   }
 
@@ -150,7 +234,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   <iframe
     id="vidspark-player"
     src="$escapedUrl"
-    title="VidSpark player"
+    title="${_source.label} player"
     allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
     allowfullscreen
     referrerpolicy="origin"
@@ -158,7 +242,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   <script>
     (() => {
-      const VIDSPARK_ORIGIN = 'https://vidspark.to';
+      const VIDSPARK_ORIGIN = ${jsonEncode(uri.origin)};
       const playerFrame = document.getElementById('vidspark-player');
 
       function sendToFlutter(handlerName, payload) {
@@ -174,7 +258,10 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       }
 
       window.addEventListener('message', (event) => {
-        const message = event.data;
+        let message = event.data;
+        if (typeof message === 'string') {
+          try { message = JSON.parse(message); } catch (_) { return; }
+        }
 
         if (event.source !== playerFrame.contentWindow) {
           return;
@@ -182,6 +269,20 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
         if (event.origin !== VIDSPARK_ORIGIN) {
           return;
+        }
+
+        if (${_source == MovieEmbedSource.vidSrcSh} && message?.type === 'PLAYER_EVENT') {
+          const data = message.data;
+          if (!data || typeof data !== 'object') return;
+          const events = {playing: 'play', paused: 'pause', completed: 'ended', seeked: 'seeked'};
+          if (!events[data.player_status]) return;
+          message = {
+            source: 'vidspark-player',
+            event: events[data.player_status],
+            currentTime: data.player_progress,
+            duration: data.player_duration,
+            playerInfo: data.player_info
+          };
         }
 
         if (!message || message.source !== 'vidspark-player') {
@@ -222,7 +323,8 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 ''';
   }
 
-  void _handlePlayerEvent(List<dynamic> arguments) {
+  void _handlePlayerEvent(List<dynamic> arguments,
+      {bool metadataOnly = false}) {
     if (arguments.isEmpty || !mounted) {
       return;
     }
@@ -249,11 +351,32 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         return;
       }
 
+      final info = data['playerInfo'];
+      if (widget.movie.isSeries && info is Map) {
+        final matches = (widget.movie.imdbId != null &&
+                info['imdb'] == widget.movie.imdbId) ||
+            (widget.movie.tmdbId != null &&
+                '${info['tmdb']}' == '${widget.movie.tmdbId}');
+        final episode = matches ? EpisodeSelection.fromPlayerInfo(info) : null;
+        if (episode != null && episode != _episode) {
+          setState(() {
+            _episode = episode;
+            _video = widget.movie.toVideoItem(episode: episode);
+            _hasPlaybackPosition = false;
+          });
+          if (widget.showReplicas) _playerProvider.loadVideo(_video);
+        }
+      }
+      if (metadataOnly) return;
+
       final event = data['event']?.toString() ?? '';
       final currentTime = _readDouble(data['currentTime']);
       final duration = _readDouble(data['duration']);
 
       if (currentTime != null && currentTime.isFinite && currentTime >= 0) {
+        if (!_hasPlaybackPosition) {
+          setState(() => _hasPlaybackPosition = true);
+        }
         _eventPosition = Duration(
           milliseconds: (currentTime * 1000).round(),
         );
@@ -310,25 +433,41 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   }
 
   void _setPlaybackState(bool playing) {
+    final changed = _isPlaying != playing;
     _isPlaying = playing;
 
-    if (widget.showReplicas) {
+    if (widget.showReplicas && changed) {
       _playerProvider.setPlaying(playing);
     }
 
-    if (mounted) {
+    if (mounted && changed) {
       setState(() {});
     }
   }
 
-  Future<void> _sendPlayerCommand(
+  Future<bool> _sendPlayerCommand(
     String action, {
     Map<String, dynamic> parameters = const {},
   }) async {
+    if (_mediaBridge.isAvailable) {
+      final generation = _generation;
+      final success = await _mediaBridge.send(action, parameters: parameters);
+      if (!success &&
+          mounted &&
+          generation == _generation &&
+          action != 'getStatus') {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Плеер не выполнил команду. Попробуйте после загрузки видео.'),
+        ));
+      }
+      return success;
+    }
+    if (!_source.supportsCommands) return false;
     final controller = _controller;
 
     if (controller == null) {
-      return;
+      return false;
     }
 
     final command = jsonEncode({
@@ -337,7 +476,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     });
 
     try {
-      await controller.evaluateJavascript(
+      final result = await controller.evaluateJavascript(
         source: '''
           (() => {
             if (
@@ -350,10 +489,12 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
           })();
         ''',
       );
+      return result == true;
     } catch (error) {
       debugPrint(
         '[VidSpark] Failed to send command "$action": $error',
       );
+      return false;
     }
   }
 
@@ -362,6 +503,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   }
 
   Future<void> _seekTo(Duration position) async {
+    if (!_canControl) return;
     var milliseconds = position.inMilliseconds;
 
     if (milliseconds < 0) {
@@ -374,12 +516,13 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
     final target = Duration(milliseconds: milliseconds);
 
-    await _sendPlayerCommand(
+    final success = await _sendPlayerCommand(
       'seek',
       parameters: {
         'time': target.inMilliseconds / 1000,
       },
     );
+    if (!success || !mounted) return;
 
     _eventPosition = target;
 
@@ -405,11 +548,14 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   Future<void> _reloadPlayer() async {
     if (!mounted) return;
+    _mediaBridge.reset();
+    _controller = null;
 
     _eventPosition = Duration.zero;
     _duration = Duration.zero;
     _isPlaying = false;
     _playerReady = false;
+    _hasPlaybackPosition = false;
 
     if (widget.showReplicas) {
       _playerProvider.updatePosition(Duration.zero);
@@ -417,14 +563,17 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     }
 
     setState(() {
+      _generation++;
       _error = null;
       _progress = 0;
     });
-
-    await _controller?.reload();
   }
 
   Future<bool> _handleBack() async {
+    if (_videoFullscreen) {
+      setState(() => _videoFullscreen = false);
+      return false;
+    }
     // В iframe собственная история не должна блокировать закрытие экрана.
     // Проверяем только историю главной HTML-обёртки.
     final controller = _controller;
@@ -439,6 +588,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   @override
   void dispose() {
+    _mediaBridge.reset();
     if (widget.showReplicas) {
       _playerProvider.setPlaying(false);
     }
@@ -471,43 +621,75 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       onWillPop: _handleBack,
       child: Scaffold(
         backgroundColor: Colors.black,
-        appBar: AppBar(
-          title: Text(
-            widget.movie.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'Обновить плеер',
-              onPressed: _reloadPlayer,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
-        ),
-        body: Column(
-          children: [
-            AspectRatio(
-              aspectRatio: 16 / 9,
-              child: _buildWebView(uri),
-            ),
-            if (widget.showReplicas) ...[
-              _buildCineWordsControls(),
-              Expanded(
-                child: _buildReplicas(),
+        appBar: _videoFullscreen
+            ? null
+            : AppBar(
+                title: Text(
+                  widget.movie.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                actions: [
+                  if (widget.movie.isSeries)
+                    TextButton(
+                        onPressed: _chooseEpisode, child: Text(_episode.code)),
+                  _buildSourceSelector(),
+                ],
               ),
-            ],
-          ],
-        ),
+        body: LayoutBuilder(
+            builder: (context, constraints) => Stack(
+                  children: [
+                    RefreshIndicator(
+                      onRefresh: _reloadPlayer,
+                      notificationPredicate: (notification) =>
+                          notification.metrics.axis == Axis.vertical,
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            height: _videoFullscreen
+                                ? constraints.maxHeight
+                                : (constraints.maxWidth * 9 / 16)
+                                    .clamp(0.0, constraints.maxHeight),
+                            child: _buildWebView(uri),
+                          ),
+                          if (!_videoFullscreen && widget.showReplicas) ...[
+                            Expanded(
+                              child: _buildReplicas(),
+                            ),
+                          ] else if (!_videoFullscreen)
+                            Expanded(
+                                child: _refreshPlaceholder(
+                                    const SizedBox.expand())),
+                        ],
+                      ),
+                    ),
+                    Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: _buildCineWordsControls()),
+                  ],
+                )),
       ),
     );
   }
 
   Widget _buildWebView(Uri uri) {
+    final generation = _generation;
+    bool isCurrent() => mounted && generation == _generation;
     return Stack(
       fit: StackFit.expand,
       children: [
         InAppWebView(
+          key: ValueKey(_generation),
+          initialUserScripts: UnmodifiableListView([
+            UserScript(
+              source: movieMediaBridgeScript.replaceAll(
+                  '__CINEWORDS_BRIDGE_TOKEN__', _bridgeToken),
+              injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+              forMainFrameOnly: false,
+            ),
+          ]),
           initialData: InAppWebViewInitialData(
             data: _buildPlayerHtml(uri),
             mimeType: 'text/html',
@@ -526,12 +708,39 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             disableContextMenu: true,
           ),
           onWebViewCreated: (controller) {
+            if (!isCurrent()) return;
             _controller = controller;
+
+            controller.addJavaScriptHandler(
+              handlerName: 'cinewordsMediaState',
+              callback: (arguments) {
+                if (!isCurrent() || arguments.isEmpty) return null;
+                final wasAvailable = _mediaBridge.isAvailable;
+                final command = _mediaBridge.report(arguments.first);
+                if (wasAvailable != _mediaBridge.isAvailable) {
+                  if (!_mediaBridge.isAvailable) _setPlaybackState(false);
+                  setState(() {});
+                }
+                return command;
+              },
+            );
+            controller.addJavaScriptHandler(
+              handlerName: 'cinewordsMediaCommandResult',
+              callback: (arguments) {
+                if (isCurrent() && arguments.isNotEmpty) {
+                  _mediaBridge.acknowledge(arguments.first);
+                }
+                return null;
+              },
+            );
 
             controller.addJavaScriptHandler(
               handlerName: 'cinewordsPlayerEvent',
               callback: (arguments) {
-                _handlePlayerEvent(arguments);
+                if (isCurrent() && _source.supportsPlaybackEvents) {
+                  _handlePlayerEvent(arguments,
+                      metadataOnly: _mediaBridge.isAvailable);
+                }
                 return null;
               },
             );
@@ -539,7 +748,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             controller.addJavaScriptHandler(
               handlerName: 'cinewordsPlayerReady',
               callback: (_) {
-                if (!mounted) {
+                if (!isCurrent()) {
                   return null;
                 }
 
@@ -555,7 +764,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             );
           },
           onLoadStart: (_, __) {
-            if (!mounted) return;
+            if (!isCurrent()) return;
 
             setState(() {
               _error = null;
@@ -564,7 +773,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             });
           },
           onLoadStop: (_, __) {
-            if (!mounted) return;
+            if (!isCurrent()) return;
 
             // Это окончание загрузки локальной HTML-обёртки.
             // iframe VidSpark может продолжать загрузку.
@@ -575,7 +784,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             });
           },
           onProgressChanged: (_, progress) {
-            if (!mounted || _playerReady) {
+            if (!isCurrent() || _playerReady) {
               return;
             }
 
@@ -587,12 +796,25 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             });
           },
           onReceivedError: (_, request, error) {
-            if (request.isForMainFrame != true || !mounted) {
+            if (request.isForMainFrame != true || !isCurrent()) {
               return;
             }
 
             setState(() {
               _error = error.description;
+            });
+          },
+          onReceivedHttpError: (_, request, response) {
+            if (!isCurrent() ||
+                response.statusCode != 404 ||
+                request.url.host != uri.host ||
+                request.url.path != uri.path) {
+              return;
+            }
+            setState(() {
+              _error = widget.movie.isSeries
+                  ? 'Источник не нашёл эту серию. Проверьте сезон и номер серии или выберите другой источник.'
+                  : 'Источник не нашёл фильм. Выберите другой источник.';
             });
           },
           shouldOverrideUrlLoading: (_, action) async {
@@ -680,113 +902,21 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   Widget _buildCineWordsControls() {
     return Consumer<PlayerProvider>(
       builder: (context, provider, _) {
-        final position = provider.position;
-
-        final effectiveDuration = _duration > Duration.zero
-            ? _duration
-            : Duration(
-                seconds: _video.durationSec ?? 0,
-              );
-
-        final durationMs = effectiveDuration.inMilliseconds;
-        final positionMs = position.inMilliseconds;
-
-        final progress =
-            durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
-
-        return Material(
-          color: const Color(0xFF181818),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (durationMs > 0)
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 3,
-                    thumbShape: const RoundSliderThumbShape(
-                      enabledThumbRadius: 6,
-                    ),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 14,
-                    ),
-                  ),
-                  child: Slider(
-                    value: progress,
-                    onChanged: (value) {
-                      final targetMs = (durationMs * value).round();
-
-                      _seekTo(
-                        Duration(milliseconds: targetMs),
-                      );
-                    },
-                  ),
-                )
-              else
-                const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 12, 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'Назад на 10 секунд',
-                      onPressed: () {
-                        _seekRelative(
-                          const Duration(seconds: -10),
-                        );
-                      },
-                      icon: const Icon(
-                        Icons.replay_10_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                    IconButton.filled(
-                      tooltip: _isPlaying ? 'Пауза' : 'Воспроизвести',
-                      onPressed: _playerReady ? _togglePlayback : null,
-                      icon: Icon(
-                        _isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Вперёд на 10 секунд',
-                      onPressed: () {
-                        _seekRelative(
-                          const Duration(seconds: 10),
-                        );
-                      },
-                      icon: const Icon(
-                        Icons.forward_10_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${_formatDuration(position)}'
-                        ' / '
-                        '${effectiveDuration > Duration.zero ? _formatDuration(effectiveDuration) : '--:--'}',
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Полный экран',
-                      onPressed: () {
-                        _sendPlayerCommand('enterFullscreen');
-                      },
-                      icon: const Icon(
-                        Icons.fullscreen_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+        final enabled = _canControl && _playerReady;
+        final line = _hasPlaybackPosition ? provider.currentEnglishLine : null;
+        return MoviePlaybackPill(
+          isPlaying: _isPlaying,
+          isFullscreen: _videoFullscreen,
+          onPlayPause: enabled ? _togglePlayback : null,
+          onSeekBack:
+              enabled ? () => _seekRelative(const Duration(seconds: -5)) : null,
+          onSeekForward:
+              enabled ? () => _seekRelative(const Duration(seconds: 5)) : null,
+          onLineStart: enabled && line != null
+              ? () => _seekTo(Duration(milliseconds: line.startMs))
+              : null,
+          onFullscreen: () =>
+              setState(() => _videoFullscreen = !_videoFullscreen),
         );
       },
     );
@@ -796,12 +926,10 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     return Consumer<PlayerProvider>(
       builder: (context, provider, _) {
         if (provider.isLoadingSubs) {
-          return const ColoredBox(
+          return _refreshPlaceholder(const ColoredBox(
             color: Color(0xFF111111),
-            child: Center(
-              child: CircularProgressIndicator(),
-            ),
-          );
+            child: Center(child: CircularProgressIndicator()),
+          ));
         }
 
         final english = provider.englishSubs;
@@ -814,7 +942,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                   ? 'У фильма отсутствуют TMDB и IMDb ID'
                   : 'Реплики не найдены в SubDL');
 
-          return ColoredBox(
+          return _refreshPlaceholder(ColoredBox(
             color: const Color(0xFF111111),
             child: Center(
               child: Padding(
@@ -849,20 +977,25 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                 ),
               ),
             ),
-          );
+          ));
         }
 
         return ColoredBox(
           color: const Color(0xFF111111),
           child: Column(
             children: [
-              _buildCurrentReplica(provider),
+              if (_canSync) _buildCurrentReplica(provider),
               const Divider(
                 height: 1,
                 color: Colors.white12,
               ),
               Expanded(
-                child: ListView.builder(
+                child: FollowingReplicaList(
+                  key: ValueKey(_generation),
+                  activeIndex:
+                      _canSync && _hasPlaybackPosition && currentId != null
+                          ? english.indexWhere((line) => line.id == currentId)
+                          : null,
                   itemCount: english.length,
                   itemBuilder: (context, index) {
                     final line = english[index];
@@ -871,21 +1004,25 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                       russian,
                     );
 
-                    final active = line.id == currentId;
+                    final active = _canSync &&
+                        _hasPlaybackPosition &&
+                        line.id == currentId;
 
                     return Material(
                       color: active
                           ? Theme.of(context)
                               .colorScheme
                               .primary
-                              .withOpacity(0.18)
+                              .withValues(alpha: 0.18)
                           : Colors.transparent,
                       child: InkWell(
-                        onTap: () {
-                          _seekTo(
-                            Duration(milliseconds: line.startMs),
-                          );
-                        },
+                        onTap: !_canControl
+                            ? null
+                            : () {
+                                _seekTo(
+                                  Duration(milliseconds: line.startMs),
+                                );
+                              },
                         child: AnimatedContainer(
                           duration: const Duration(
                             milliseconds: 200,
@@ -916,8 +1053,11 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      line.text,
+                                    TappableSubtitleText(
+                                      line: line,
+                                      onWordTap: _onWordTap,
+                                      accentColor:
+                                          Theme.of(context).colorScheme.primary,
                                       style: TextStyle(
                                         color: active
                                             ? Colors.white
@@ -943,13 +1083,14 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Icon(
-                                Icons.play_circle_outline_rounded,
-                                size: 20,
-                                color: active
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Colors.white24,
-                              ),
+                              if (_canControl)
+                                Icon(
+                                  Icons.play_circle_outline_rounded,
+                                  size: 20,
+                                  color: active
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Colors.white24,
+                                ),
                             ],
                           ),
                         ),
@@ -966,8 +1107,8 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   }
 
   Widget _buildCurrentReplica(PlayerProvider provider) {
-    final english = provider.currentEnglishLine;
-    final russian = provider.currentRussianLine;
+    final english = _hasPlaybackPosition ? provider.currentEnglishLine : null;
+    final russian = _hasPlaybackPosition ? provider.currentRussianLine : null;
 
     final translation = russian?.text ?? english?.translation;
 
@@ -986,15 +1127,28 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            english?.text ?? 'Ожидание реплики…',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              height: 1.35,
+          if (english == null)
+            Text(
+              english?.text ?? 'Ожидание реплики…',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                height: 1.35,
+              ),
             ),
-          ),
+          if (english != null)
+            TappableSubtitleText(
+              line: english,
+              onWordTap: _onWordTap,
+              accentColor: Theme.of(context).colorScheme.primary,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                height: 1.35,
+              ),
+            ),
           if (translation != null && translation.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
@@ -1009,6 +1163,68 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         ],
       ),
     );
+  }
+
+  void _onWordTap(String word, SubtitleLine line) {
+    if (_wordSheetOpen) return;
+    _wordSheetOpen = true;
+    final generation = _generation;
+    final resumePlayback = _canControl && _isPlaying;
+    if (resumePlayback) _sendPlayerCommand('togglePlay');
+    final vocabulary = context.read<VocabularyProvider>();
+    var saving = false;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => WordTapOverlay(
+        word: word,
+        contextSentence: line.text,
+        contextVideoId: _video.id,
+        contextTimestampMs: line.startMs,
+        onAddToVocabulary: (w, t, p) async {
+          if (saving) return;
+          saving = true;
+          try {
+            await vocabulary.addWord(
+              word: w,
+              translation: t,
+              phonetic: p,
+              contextSentence: line.text,
+              contextVideoId: _video.id,
+              contextTimestampMs: line.startMs,
+              type: 'word',
+            );
+            if (ctx.mounted) Navigator.pop(ctx);
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('«$w» добавлено'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          } catch (e) {
+            saving = false;
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text('Не удалось добавить «$w»: $e'),
+                backgroundColor: Theme.of(context).colorScheme.error,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+        },
+        onSpeak: () => TtsService.speak(word),
+      ),
+    ).whenComplete(() {
+      _wordSheetOpen = false;
+      if (mounted &&
+          generation == _generation &&
+          resumePlayback &&
+          !_isPlaying) {
+        _sendPlayerCommand('togglePlay');
+      }
+    });
   }
 
   String? _findTranslation(

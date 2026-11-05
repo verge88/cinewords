@@ -105,8 +105,13 @@ class TappableSubtitleText extends StatefulWidget {
 }
 
 class _TappableSubtitleTextState extends State<TappableSubtitleText> {
-  static final RegExp _tokenRegex = RegExp(r"[\w']+|[^\w\s]+|\s+");
-  static final RegExp _wordRegex = RegExp(r"^[\w']+$");
+  // Keep contractions and compound words intact, including curly apostrophes.
+  // Quotation marks and punctuation remain visible but are not dictionary words.
+  static const _wordPattern = r"\p{L}[\p{L}\p{M}]*(?:['’\-][\p{L}\p{M}]+)*";
+  static final RegExp _tokenRegex =
+      RegExp('$_wordPattern|[^\\p{L}]', unicode: true);
+  static final RegExp _wordRegex =
+      RegExp('^$_wordPattern\$', unicode: true);
 
   final ValueNotifier<int> _pressedIndex = ValueNotifier<int>(-1);
 

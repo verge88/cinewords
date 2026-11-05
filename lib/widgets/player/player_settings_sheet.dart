@@ -243,10 +243,25 @@ class _SubtitlesTab extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SwitchListTile(
-          title: const Text('Show Subtitles'),
-          value: pp.onVideoSubtitlesEnabled,
-          onChanged: (_) => pp.toggleOnVideoSubtitles(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final mode in SubtitleDisplayMode.values)
+                ChoiceChip(
+                  label: Text(switch (mode) {
+                    SubtitleDisplayMode.both => 'EN + RU',
+                    SubtitleDisplayMode.english => 'English',
+                    SubtitleDisplayMode.russian => 'Русский',
+                    SubtitleDisplayMode.hidden => 'Без субтитров',
+                  }),
+                  selected: pp.subtitleDisplayMode == mode,
+                  onSelected: (_) => pp.setSubtitleDisplayMode(mode),
+                ),
+            ],
+          ),
         ),
         const Divider(),
         const Padding(

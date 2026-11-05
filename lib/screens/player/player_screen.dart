@@ -673,12 +673,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: _buildPlayer(pp),
               ),
               if (pp.isAutoTranslating) _autoTranslateBanner(cs),
-              _SubtitlePanel(
-                englishLine: pp.currentEnglishLine,
-                russianLine: pp.currentRussianLine,
-                showTranslation: pp.showTranslation,
-                onWordTap: _onWordTap,
-              ).animate().fadeIn(duration: 200.ms),
+              if (pp.onVideoSubtitlesEnabled)
+                _SubtitlePanel(
+                  englishLine: pp.currentEnglishLine,
+                  russianLine: pp.currentRussianLine,
+                  showEnglish: pp.showEnglishSubtitles,
+                  showTranslation: pp.showTranslation,
+                  onWordTap: _onWordTap,
+                ).animate().fadeIn(duration: 200.ms),
               Expanded(child: _showSubList ? _subList(pp) : _info(pp)),
             ],
           ),
@@ -956,6 +958,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // ──────────────────────────── vocabulary sheets ──────────────────────────
 
   void _onWordTap(String word, SubtitleLine line) {
+    final wasPlaying = _player.state.playing;
     _player.pause();
     showModalBottomSheet(
       context: context,
@@ -998,12 +1001,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         onSpeak: () => TtsService.speak(word),
       ),
     ).whenComplete(() {
-      if (mounted) _player.play();
+      if (mounted && wasPlaying) _player.play();
     });
   }
 
   void _onPhraseAdd(
       String phrase, String? translationFallback, SubtitleLine line) {
+    final wasPlaying = _player.state.playing;
     _player.pause();
     showModalBottomSheet(
       context: context,
@@ -1047,7 +1051,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         onSpeak: () => TtsService.speak(phrase),
       ),
     ).whenComplete(() {
-      if (mounted) _player.play();
+      if (mounted && wasPlaying) _player.play();
     });
   }
 
@@ -1173,12 +1177,14 @@ class _SubtitlePanel extends StatelessWidget {
   final SubtitleLine? englishLine;
   final SubtitleLine? russianLine;
   final bool showTranslation;
+  final bool showEnglish;
   final void Function(String word, SubtitleLine line) onWordTap;
 
   const _SubtitlePanel({
     required this.englishLine,
     required this.russianLine,
     required this.showTranslation,
+    required this.showEnglish,
     required this.onWordTap,
   });
 
@@ -1208,7 +1214,7 @@ class _SubtitlePanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (englishLine != null)
+          if (showEnglish && englishLine != null)
             TappableSubtitleText(
               line: englishLine!,
               style: tt.bodyLarge!.copyWith(
@@ -1219,7 +1225,7 @@ class _SubtitlePanel extends StatelessWidget {
               onWordTap: onWordTap,
               accentColor: cs.primary,
             )
-          else
+          else if (showEnglish || translation == null)
             Text(
               '♪  …',
               style: tt.bodyLarge?.copyWith(
@@ -1228,7 +1234,6 @@ class _SubtitlePanel extends StatelessWidget {
               ),
             ),
           if (showTranslation &&
-              englishLine != null &&
               translation != null) ...[
             const SizedBox(height: 6),
             Container(
@@ -1299,7 +1304,7 @@ class _SubtitleOverlay extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (en != null)
+              if (pp.showEnglishSubtitles && en != null)
                 _OverlayTextWrapper(
                   child: Padding(
                     padding: EdgeInsets.all(10 * scale),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models/movie.dart';
+import '../../models/series_episode.dart';
 import '../../models/video_item.dart';
 import '../../services/archive_org_service.dart';
 import '../player/player_screen.dart';
@@ -8,19 +9,19 @@ import 'vidsrc_player_screen.dart';
 
 class MoviePlayerScreen extends StatefulWidget {
   final Movie movie;
+  final EpisodeSelection? episode;
 
   const MoviePlayerScreen({
     super.key,
     required this.movie,
+    this.episode,
   });
 
   @override
-  State<MoviePlayerScreen> createState() =>
-      _MoviePlayerScreenState();
+  State<MoviePlayerScreen> createState() => _MoviePlayerScreenState();
 }
 
-class _MoviePlayerScreenState
-    extends State<MoviePlayerScreen> {
+class _MoviePlayerScreenState extends State<MoviePlayerScreen> {
   final ArchiveOrgService _archive = ArchiveOrgService();
 
   VideoItem? _video;
@@ -53,9 +54,7 @@ class _MoviePlayerScreenState
       if (!mounted) return;
 
       setState(() {
-        _error = error
-            .toString()
-            .replaceAll('Exception: ', '');
+        _error = error.toString().replaceAll('Exception: ', '');
       });
     }
   }
@@ -103,6 +102,7 @@ class _MoviePlayerScreenState
       return VidsrcPlayerScreen(
         movie: widget.movie,
         showReplicas: true,
+        initialEpisode: widget.episode,
       );
     }
 

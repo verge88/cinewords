@@ -3,12 +3,24 @@ import 'package:cinewords/screens/catalog/vidsrc_player_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../../models/movie.dart';
+import '../../models/series_episode.dart';
+import '../../widgets/series_episode_picker.dart';
 import 'movie_player_screen.dart';
 
-class MovieDetailScreen extends StatelessWidget {
+class MovieDetailScreen extends StatefulWidget {
   final Movie movie;
+  final SeasonsLoader? loadSeasons;
 
-  const MovieDetailScreen({super.key, required this.movie});
+  const MovieDetailScreen({super.key, required this.movie, this.loadSeasons});
+
+  @override
+  State<MovieDetailScreen> createState() => _MovieDetailScreenState();
+}
+
+class _MovieDetailScreenState extends State<MovieDetailScreen> {
+  EpisodeSelection _episode = const EpisodeSelection();
+  bool _episodeValid = true;
+  Movie get movie => widget.movie;
 
   @override
   Widget build(BuildContext context) {
@@ -68,7 +80,7 @@ class MovieDetailScreen extends StatelessWidget {
                           movie.title,
                           style: tt.headlineMedium?.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                            color: cs.onSurface,
                           ),
                         ).animate().fadeIn().slideX(),
                       ),
@@ -81,7 +93,8 @@ class MovieDetailScreen extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.star, size: 16, color: Colors.black),
+                            const Icon(Icons.star,
+                                size: 16, color: Colors.black),
                             const SizedBox(width: 4),
                             Text(
                               movie.voteAverage.toStringAsFixed(1),
@@ -97,12 +110,12 @@ class MovieDetailScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Release Date: ${movie.releaseDate}',
+                    '${movie.isSeries ? 'Сериал' : 'Фильм'} · ${movie.releaseDate}',
                     style: tt.bodyMedium?.copyWith(color: Colors.grey),
                   ).animate().fadeIn(delay: 100.ms),
                   const SizedBox(height: 24),
                   Text(
-                    'Overview',
+                    'Описание',
                     style: tt.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                   ).animate().fadeIn(delay: 200.ms),
                   const SizedBox(height: 8),
@@ -111,13 +124,24 @@ class MovieDetailScreen extends StatelessWidget {
                     style: tt.bodyLarge?.copyWith(height: 1.5),
                   ).animate().fadeIn(delay: 300.ms),
                   const SizedBox(height: 40),
+                  if (movie.isSeries) ...[
+                    SeriesEpisodePicker(
+                        movie: movie,
+                        selection: _episode,
+                        loadSeasons: widget.loadSeasons,
+                        onValidityChanged: (valid) =>
+                            setState(() => _episodeValid = valid),
+                        onChanged: (episode) =>
+                            setState(() => _episode = episode)),
+                    const SizedBox(height: 24),
+                  ],
                   Column(
                     children: [
                       SizedBox(
                         width: double.infinity,
                         height: 56,
                         child: ElevatedButton.icon(
-                          onPressed: movie.isPlayable
+                          onPressed: movie.isPlayable && _episodeValid
                               ? () {
                                   Navigator.push(
                                     context,
@@ -125,8 +149,8 @@ class MovieDetailScreen extends StatelessWidget {
                                       builder: (_) => VidsrcPlayerScreen(
                                         movie: movie,
                                         showReplicas: true,
+                                        initialEpisode: _episode,
                                       ),
-
                                     ),
                                   );
                                 }
@@ -139,30 +163,33 @@ class MovieDetailScreen extends StatelessWidget {
                             ),
                           ),
                           icon: const Icon(Icons.ondemand_video),
-                          label: const Text(
-                            'Смотреть фильм',
-                            style: TextStyle(
+                          label: Text(
+                            movie.isSeries
+                                ? 'Смотреть ${_episode.code}'
+                                : 'Смотреть фильм',
+                            style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
                       ),
-
                       const SizedBox(height: 12),
-
                       SizedBox(
                         width: double.infinity,
                         height: 56,
                         child: OutlinedButton.icon(
-                          onPressed: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => MoviePlayerScreen(movie: movie),
-                              ),
-                            );
-                          },
+                          onPressed: movie.isPlayable && _episodeValid
+                              ? () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => MoviePlayerScreen(
+                                          movie: movie, episode: _episode),
+                                    ),
+                                  );
+                                }
+                              : null,
                           style: OutlinedButton.styleFrom(
                             foregroundColor: cs.primary,
                             side: BorderSide(color: cs.primary),
@@ -180,7 +207,6 @@ class MovieDetailScreen extends StatelessWidget {
                           ),
                         ),
                       ),
-
                       if (!movie.isPlayable) ...[
                         const SizedBox(height: 10),
                         Text(
@@ -191,7 +217,6 @@ class MovieDetailScreen extends StatelessWidget {
                       ],
                     ],
                   ).animate().fadeIn(delay: 400.ms).scale(),
-
                   const SizedBox(height: 40),
                 ],
               ),

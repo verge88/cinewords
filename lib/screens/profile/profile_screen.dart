@@ -2,13 +2,16 @@ import 'package:cinewords/config/supabase_config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
+
+import '../../l10n/app_strings.dart';
+import '../../models/user_progress.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/locale_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../providers/vocabulary_provider.dart';
 import '../../services/supabase_service.dart';
-import '../../models/user_progress.dart';
 import '../../widgets/progress_ring.dart';
 import '../../widgets/stats_bento.dart';
-import '../../providers/theme_provider.dart';
 import '../catalog/favorites_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -26,7 +29,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     _loadProgress();
-    // Словарь нужен для плитки «В процессе» в bento-статистике.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<VocabularyProvider>().loadAll();
     });
@@ -34,8 +36,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadProgress() async {
     try {
-      final p = await SupabaseService.getUserProgress();
-      if (mounted) setState(() { _progress = p; _isLoading = false; });
+      final progress = await SupabaseService.getUserProgress();
+      if (mounted) {
+        setState(() {
+          _progress = progress;
+          _isLoading = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -43,21 +50,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final tt = theme.textTheme;
     final auth = context.watch<AuthProvider>();
+    final s = AppStrings.of(context);
 
     return Scaffold(
       body: CustomScrollView(
         slivers: [
           SliverAppBar.medium(
-            title: Text('Profile', style: tt.headlineMedium),
+            title: Text(s.profileTitle, style: tt.headlineMedium),
           ),
           SliverPadding(
             padding: const EdgeInsets.all(20),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                // ─── User Card ───
                 Card(
                   color: cs.primaryContainer,
                   child: Padding(
@@ -73,7 +81,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 : '?',
                             style: tt.headlineMedium?.copyWith(
                               color: cs.onPrimary,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
@@ -83,25 +91,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                auth.displayName,
+                                auth.displayName.isEmpty
+                                    ? s.defaultUserName
+                                    : auth.displayName,
                                 style: tt.titleLarge?.copyWith(
                                   color: cs.onPrimaryContainer,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
                               const SizedBox(height: 4),
                               Text(
                                 auth.user?.email ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: tt.bodyMedium?.copyWith(
-                                  color: cs.onPrimaryContainer.withOpacity(0.7),
+                                  color: cs.onPrimaryContainer
+                                      .withValues(alpha: 0.72),
                                 ),
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 4),
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
                                 decoration: BoxDecoration(
-                                  color: cs.primary.withOpacity(0.15),
+                                  color: cs.onPrimaryContainer
+                                      .withValues(alpha: 0.10),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
@@ -111,8 +127,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           .toUpperCase() ??
                                       'INTERMEDIATE',
                                   style: tt.labelSmall?.copyWith(
-                                    color: cs.primary,
-                                    fontWeight: FontWeight.w600,
+                                    color: cs.onPrimaryContainer,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
@@ -123,15 +139,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ).animate().fadeIn().slideY(begin: 0.1),
-
                 const SizedBox(height: 24),
-
-                // ─── Statistics Grid (bento, как на главной) ───
-                Text('Statistics', style: tt.titleLarge)
+                Text(s.statisticsTitle, style: tt.titleLarge)
                     .animate(delay: 100.ms)
                     .fadeIn(),
                 const SizedBox(height: 12),
-
                 if (_isLoading)
                   const Center(child: CircularProgressIndicator())
                 else
@@ -139,15 +151,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       .animate(delay: 200.ms)
                       .fadeIn()
                       .slideY(begin: 0.1),
-
                 const SizedBox(height: 24),
-
-                // ─── Daily Goal ───
-                Text('Daily Goal', style: tt.titleLarge)
+                Text(s.dailyGoalTitle, style: tt.titleLarge)
                     .animate(delay: 300.ms)
                     .fadeIn(),
                 const SizedBox(height: 12),
-
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
@@ -158,12 +166,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           size: 72,
                           strokeWidth: 7,
                           color: cs.primary,
-                          backgroundColor: cs.primary.withOpacity(0.12),
+                          backgroundColor: cs.primary.withValues(alpha: 0.13),
                           child: Text(
                             '${(_progress.dailyProgressPercent * 100).round()}%',
                             style: tt.labelLarge?.copyWith(
                               color: cs.primary,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
@@ -173,20 +181,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '${_progress.todayMinutes} / ${_progress.dailyGoalMinutes} min',
+                                '${_progress.todayMinutes} / ${_progress.dailyGoalMinutes} ${s.minutesShort}',
                                 style: tt.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w600),
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 5),
                               Text(
-                                '${_progress.todayWords} words added today',
+                                s.wordsAddedToday(_progress.todayWords),
                                 style: tt.bodyMedium?.copyWith(
-                                    color: cs.onSurfaceVariant),
+                                  color: cs.onSurfaceVariant,
+                                ),
                               ),
                               Text(
-                                '${_progress.todayReviewed} words reviewed today',
+                                s.wordsReviewedToday(_progress.todayReviewed),
                                 style: tt.bodyMedium?.copyWith(
-                                    color: cs.onSurfaceVariant),
+                                  color: cs.onSurfaceVariant,
+                                ),
                               ),
                             ],
                           ),
@@ -195,81 +206,93 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ).animate(delay: 350.ms).fadeIn(),
-
                 const SizedBox(height: 32),
-
-                // ─── Settings ───
-                Text('Settings', style: tt.titleLarge)
+                Text(s.settingsTitle, style: tt.titleLarge)
                     .animate(delay: 400.ms)
                     .fadeIn(),
                 const SizedBox(height: 12),
-
                 _SettingsTile(
                   icon: Icons.translate_rounded,
-                  title: 'Native Language',
-                  subtitle: 'Russian',
+                  title: s.nativeLanguage,
+                  subtitle: s.nativeLanguageValue,
                   onTap: () {},
+                ),
+                Consumer<LocaleProvider>(
+                  builder: (context, localeProvider, _) => _SettingsTile(
+                    icon: Icons.language_rounded,
+                    title: s.interfaceLanguage,
+                    subtitle: s.languageName(localeProvider.language),
+                    onTap: () => _showLanguageDialog(context),
+                  ),
                 ),
                 _SettingsTile(
                   icon: Icons.timer_outlined,
-                  title: 'Daily Goal',
-                  subtitle: '${_progress.dailyGoalMinutes} minutes',
+                  title: s.dailyGoalTitle,
+                  subtitle: s.dailyGoalSubtitle(_progress.dailyGoalMinutes),
                   onTap: () => _showGoalDialog(context),
                 ),
                 _SettingsTile(
                   icon: Icons.favorite_rounded,
-                  title: 'My Favorites',
-                  subtitle: 'Videos you saved for later',
+                  title: s.favorites,
+                  subtitle: s.savedVideos,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const FavoritesScreen()),
                   ),
                 ),
                 Consumer<ThemeProvider>(
-                  builder: (context, theme, _) => _SettingsTile(
-                    icon: Icons.palette_outlined,
-                    title: 'Theme',
-                    subtitle: theme.themeMode.name.toUpperCase(),
-                    onTap: () => _showThemeDialog(context),
+                  builder: (context, themeProvider, _) => _SettingsTile(
+                    icon: Icons.brightness_6_outlined,
+                    title: s.appearanceMode,
+                    subtitle: s.themeModeLabel(themeProvider.themeMode),
+                    onTap: () => _showAppearanceDialog(context),
                   ),
                 ),
-
+                Consumer<ThemeProvider>(
+                  builder: (context, themeProvider, _) => _SettingsTile(
+                    icon: Icons.palette_outlined,
+                    title: s.colorScheme,
+                    subtitle: themeProvider.isMonochrome
+                        ? s.colorSchemeDisabledMonochrome
+                        : s.paletteLabel(themeProvider.colorPalette),
+                    onTap: () => _showPaletteDialog(context),
+                  ),
+                ),
                 const SizedBox(height: 16),
-
-                // Sign out
                 OutlinedButton.icon(
                   onPressed: () async {
                     final confirm = await showDialog<bool>(
                       context: context,
                       builder: (ctx) => AlertDialog(
-                        title: const Text('Sign Out'),
-                        content:
-                            const Text('Are you sure you want to sign out?'),
+                        title: Text(s.signOutTitle),
+                        content: Text(s.signOutMessage),
                         actions: [
                           TextButton(
                             onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('Cancel'),
+                            child: Text(s.cancel),
                           ),
                           FilledButton(
                             onPressed: () => Navigator.pop(ctx, true),
-                            child: const Text('Sign Out'),
+                            child: Text(s.signOut),
                           ),
                         ],
                       ),
                     );
+
                     if (confirm == true && context.mounted) {
                       await auth.signOut();
                     }
                   },
                   icon: const Icon(Icons.logout_rounded),
-                  label: const Text('Sign Out'),
+                  label: Text(s.signOut),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: cs.error,
-                    side: BorderSide(color: cs.error.withOpacity(0.5)),
+                    side: BorderSide(
+                      color: cs.error.withValues(alpha: 0.5),
+                    ),
                     minimumSize: const Size(double.infinity, 52),
                   ),
                 ).animate(delay: 500.ms).fadeIn(),
-
                 const SizedBox(height: 40),
               ]),
             ),
@@ -280,95 +303,215 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _showGoalDialog(BuildContext context) {
-    int goal = _progress.dailyGoalMinutes;
+    var goal = _progress.dailyGoalMinutes;
 
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Daily Goal'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('$goal minutes per day',
-                  style: Theme.of(ctx).textTheme.headlineSmall),
-              const SizedBox(height: 16),
-              Slider(
-                value: goal.toDouble(),
-                min: 5,
-                max: 120,
-                divisions: 23,
-                label: '$goal min',
-                onChanged: (v) =>
-                    setDialogState(() => goal = v.round()),
+        builder: (ctx, setDialogState) {
+          final s = AppStrings.of(ctx);
+
+          return AlertDialog(
+            title: Text(s.dailyGoalTitle),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  s.minutesPerDay(goal),
+                  style: Theme.of(ctx).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 16),
+                Slider(
+                  value: goal.toDouble(),
+                  min: 5,
+                  max: 120,
+                  divisions: 23,
+                  label: '$goal ${s.minutesShort}',
+                  onChanged: (value) =>
+                      setDialogState(() => goal = value.round()),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await SupabaseConfig.supabase
+                      .from('profiles')
+                      .update({'daily_goal_minutes': goal}).eq(
+                    'id',
+                    SupabaseConfig.userId!,
+                  );
+                  _loadProgress();
+                },
+                child: Text(s.save),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await SupabaseConfig.supabase
-                    .from('profiles')
-                    .update({'daily_goal_minutes': goal}).eq(
-                        'id', SupabaseConfig.userId!);
-                _loadProgress();
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
-  void _showThemeDialog(BuildContext context) {
-    final theme = context.read<ThemeProvider>();
+  void _showLanguageDialog(BuildContext context) {
+    final provider = context.read<LocaleProvider>();
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Select Theme'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: AppThemeMode.values.map((mode) {
-            return RadioListTile<AppThemeMode>(
-              title: Text(mode == AppThemeMode.monochrome
-                  ? 'Black & White'
-                  : mode.name.toUpperCase()),
-              value: mode,
-              groupValue: theme.themeMode,
-              onChanged: (val) {
-                if (val != null) {
-                  theme.setThemeMode(val);
-                  Navigator.pop(ctx);
-                }
-              },
-            );
-          }).toList(),
-        ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final s = AppStrings.of(ctx);
+
+          return AlertDialog(
+            title: Text(s.interfaceLanguage),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final language in AppLanguage.values)
+                  RadioListTile<AppLanguage>(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(s.languageName(language)),
+                    value: language,
+                    groupValue: provider.language,
+                    onChanged: (value) {
+                      if (value == null) return;
+                      provider.setLanguage(value);
+                      setDialogState(() {});
+                    },
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(s.done),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showAppearanceDialog(BuildContext context) {
+    final provider = context.read<ThemeProvider>();
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final s = AppStrings.of(ctx);
+
+          return AlertDialog(
+            title: Text(s.appearanceMode),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final mode in AppThemeMode.values)
+                  RadioListTile<AppThemeMode>(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(s.themeModeLabel(mode)),
+                    value: mode,
+                    groupValue: provider.themeMode,
+                    onChanged: (value) {
+                      if (value == null) return;
+                      provider.setThemeMode(value);
+                      setDialogState(() {});
+                    },
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(s.done),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showPaletteDialog(BuildContext context) {
+    final provider = context.read<ThemeProvider>();
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final cs = Theme.of(ctx).colorScheme;
+          final s = AppStrings.of(ctx);
+
+          return AlertDialog(
+            title: Text(s.colorScheme),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final palette in AppColorPalette.values)
+                      RadioListTile<AppColorPalette>(
+                        contentPadding: EdgeInsets.zero,
+                        value: palette,
+                        groupValue: provider.colorPalette,
+                        secondary: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: palette == AppColorPalette.systemDynamic
+                                ? cs.primary
+                                : palette.seedColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: cs.outlineVariant,
+                            ),
+                          ),
+                        ),
+                        title: Text(s.paletteLabel(palette)),
+                        subtitle: Text(s.paletteDescription(palette)),
+                        onChanged: (value) {
+                          if (value == null) return;
+                          provider.setColorPalette(value);
+                          setDialogState(() {});
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(s.done),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-/// Bento-статистика профиля — подписана только на счётчики словаря.
 class _ProfileStatsBento extends StatelessWidget {
-  final UserProgress progress;
   const _ProfileStatsBento({required this.progress});
+
+  final UserProgress progress;
 
   @override
   Widget build(BuildContext context) {
     final counts = context.select<VocabularyProvider, _ProfileVocabCounts>(
-      (v) => _ProfileVocabCounts(
-        newCount: v.newCount,
-        learning: v.learningCount,
+      (provider) => _ProfileVocabCounts(
+        newCount: provider.newCount,
+        learning: provider.learningCount,
       ),
     );
+
     return StatsBento(
       progress: progress,
       newCount: counts.newCount,
@@ -378,9 +521,13 @@ class _ProfileStatsBento extends StatelessWidget {
 }
 
 class _ProfileVocabCounts {
+  const _ProfileVocabCounts({
+    required this.newCount,
+    required this.learning,
+  });
+
   final int newCount;
   final int learning;
-  const _ProfileVocabCounts({required this.newCount, required this.learning});
 
   @override
   bool operator ==(Object other) =>
@@ -393,11 +540,6 @@ class _ProfileVocabCounts {
 }
 
 class _SettingsTile extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
   const _SettingsTile({
     required this.icon,
     required this.title,
@@ -405,18 +547,37 @@ class _SettingsTile extends StatelessWidget {
     required this.onTap,
   });
 
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        leading: Icon(icon, color: cs.primary),
+        leading: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: cs.primaryContainer,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Icon(icon, color: cs.onPrimaryContainer, size: 21),
+        ),
         title: Text(title),
         subtitle: Text(subtitle),
-        trailing: Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+        trailing: Icon(
+          Icons.chevron_right_rounded,
+          color: cs.onSurfaceVariant,
+        ),
         onTap: onTap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
       ),
     );
   }
