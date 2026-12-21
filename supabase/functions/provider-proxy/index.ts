@@ -246,7 +246,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
   }
 
   const baseUrl = provider === "kinopoisk"
-    ? "https://api.kinopoisk.dev/v1.4"
+    ? "https://api.poiskkino.dev/v1.4"
     : provider === "youtube"
     ? "https://www.googleapis.com/youtube/v3"
     : null;

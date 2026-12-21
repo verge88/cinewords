@@ -61,6 +61,7 @@ test('Kinopoisk uses server header and repeated fields', async () => {
   const calls = mock();
   const response = await handler(request('kinopoisk', 'movie-list', { selectFields: ['id','name'], limit: '30' }));
   assert.equal(response.status, 200);
+  assert.equal(calls[2].url.hostname, 'api.poiskkino.dev');
   assert.equal(calls[2].headers.get('x-api-key'), 'kp-test-key');
   assert.deepEqual(calls[2].url.searchParams.getAll('selectFields'), ['id','name']);
 });
