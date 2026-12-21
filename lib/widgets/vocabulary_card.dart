@@ -5,126 +5,63 @@ class VocabularyCard extends StatelessWidget {
   final WordCard wordCard;
   final VoidCallback onSpeak;
 
-  const VocabularyCard({
-    super.key,
-    required this.wordCard,
-    required this.onSpeak,
-  });
+  const VocabularyCard(
+      {super.key, required this.wordCard, required this.onSpeak});
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            // Status indicator
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: _statusColor(cs).withOpacity(0.12),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Center(
-                child: Text(
-                  wordCard.statusEmoji,
-                  style: const TextStyle(fontSize: 20),
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-
-            // Word info
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          wordCard.word,
-                          style: tt.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _statusColor(cs).withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          wordCard.status,
-                          style: tt.labelSmall?.copyWith(
-                            color: _statusColor(cs),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (wordCard.translation != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      wordCard.translation!,
-                      style: tt.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  if (wordCard.contextSentence != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      wordCard.contextSentence!,
-                      style: tt.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant.withOpacity(0.7),
-                        fontStyle: FontStyle.italic,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-
-            // Speak & repetition info
-            Column(
-              children: [
-                IconButton(
-                  onPressed: onSpeak,
-                  icon: Icon(Icons.volume_up_rounded, color: cs.primary),
-                  visualDensity: VisualDensity.compact,
-                ),
-                Text(
-                  'x${wordCard.repetitionCount}',
-                  style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ],
+    final en = Localizations.localeOf(context).languageCode == 'en';
+    final (icon, status) = switch (wordCard.status) {
+      'mastered' => (
+          Icons.check_circle_outline_rounded,
+          en ? 'Mastered' : 'Изучено'
         ),
-      ),
-    );
-  }
-
-  Color _statusColor(ColorScheme cs) {
-    switch (wordCard.status) {
-      case 'new': return cs.tertiary;
-      case 'learning': return cs.primary;
-      case 'review': return cs.secondary;
-      case 'mastered': return Colors.green;
-      default: return cs.outline;
-    }
+      'review' => (Icons.history_rounded, en ? 'Review' : 'Повтор'),
+      'learning' => (Icons.timelapse_rounded, en ? 'Learning' : 'В работе'),
+      _ => (Icons.fiber_new_outlined, en ? 'New' : 'Новое'),
+    };
+    return Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Row(children: [
+                      Icon(icon, size: 16, color: cs.onSurfaceVariant),
+                      const SizedBox(width: 6),
+                      Flexible(
+                          child: Text(
+                              '$status  ·  ×${wordCard.repetitionCount}',
+                              style: tt.labelSmall
+                                  ?.copyWith(color: cs.onSurfaceVariant)))
+                    ]),
+                    const SizedBox(height: 7),
+                    Text(wordCard.word,
+                        style: tt.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w700, letterSpacing: -.5)),
+                    if (wordCard.translation != null)
+                      Text(wordCard.translation!,
+                          style: tt.bodyLarge
+                              ?.copyWith(color: cs.onSurfaceVariant)),
+                    if (wordCard.contextSentence?.isNotEmpty ?? false) ...[
+                      const SizedBox(height: 10),
+                      Text(wordCard.contextSentence!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: tt.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant, height: 1.4)),
+                    ]
+                  ])),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                  tooltip: en ? 'Listen' : 'Произнести',
+                  onPressed: onSpeak,
+                  icon: const Icon(Icons.volume_up_outlined)),
+            ])));
   }
 }

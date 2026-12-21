@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/movie.dart';
+import '../models/movie_page.dart';
 import '../models/series_episode.dart';
 
 /// Сервис каталога фильмов на базе kinopoisk.dev.
@@ -37,10 +38,12 @@ class KinopoiskService {
   Future<Map<String, dynamic>> _get(
     String path, {
     Map<String, dynamic>? query,
+    bool timeout = true,
   }) async {
     final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: query);
     debugPrint('[KP] GET $uri');
-    final res = await _client.get(uri, headers: _headers).timeout(_timeout);
+    final request = _client.get(uri, headers: _headers);
+    final res = timeout ? await request.timeout(_timeout) : await request;
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw Exception(
         'Kinopoisk.dev: неверный или отсутствующий API-токен. '
@@ -55,11 +58,20 @@ class KinopoiskService {
     return jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
   }
 
-  /// Популярные фильмы (топ по рейтингу КП за последние годы).
-  Future<List<Movie>> getTrendingMovies(
-      {int limit = 30, bool series = false}) async {
-    final json = await _get('/movie', query: {
-      'page': '1',
+  /// Популярные фильмы и сериалы (или один тип, если [series] указан).
+  Future<List<Movie>> getTrendingMovies({
+    int limit = 30,
+    bool? series,
+  }) async =>
+      (await getTrendingMoviesPage(limit: limit, series: series)).movies;
+
+  Future<MoviePage> getTrendingMoviesPage({
+    int page = 1,
+    int limit = 30,
+    bool? series,
+  }) async {
+    final json = await _get('/movie', timeout: false, query: {
+      'page': '$page',
       'limit': '$limit',
       // Kinopoisk expects one selectFields parameter per field. Sending the
       // fields as a single space-separated value makes /movie return HTTP 400.
@@ -76,36 +88,57 @@ class KinopoiskService {
         'type',
         'isSeries',
         'seasonsInfo',
+        'genres',
       ],
       'sortField': 'votes.kp',
       'sortType': '-1',
-      if (series) 'isSeries': 'true' else 'type': 'movie',
+      if (series == true) 'isSeries': 'true',
+      if (series == false) 'type': 'movie',
       'rating.kp': '7-10',
     });
     final List docs = json['docs'] ?? [];
-    return docs
+    final movies = docs
         .map((e) => Movie.fromKinopoisk(e as Map<String, dynamic>))
         .where((m) => m.isPlayable && m.posterUrl.isNotEmpty)
         .toList();
+    final pages = (json['pages'] as num?)?.toInt();
+    return MoviePage(
+      movies: movies,
+      hasMore: pages == null ? docs.length >= limit : page < pages,
+    );
   }
 
   /// Поиск по названию.
   Future<List<Movie>> searchMovies(String query,
       {int limit = 30, bool? series}) async {
+    return (await searchMoviesPage(query, limit: limit, series: series)).movies;
+  }
+
+  Future<MoviePage> searchMoviesPage(
+    String query, {
+    int page = 1,
+    int limit = 30,
+    bool? series,
+  }) async {
     if (query.trim().isEmpty) {
-      return getTrendingMovies(limit: limit, series: series ?? false);
+      return getTrendingMoviesPage(page: page, limit: limit, series: series);
     }
-    final json = await _get('/movie/search', query: {
-      'page': '1',
+    final json = await _get('/movie/search', timeout: false, query: {
+      'page': '$page',
       'limit': '$limit',
       'query': query,
     });
     final List docs = json['docs'] ?? [];
-    return docs
+    final movies = docs
         .map((e) => Movie.fromKinopoisk(e as Map<String, dynamic>))
         .where((m) =>
             m.posterUrl.isNotEmpty && (series == null || m.isSeries == series))
         .toList();
+    final pages = (json['pages'] as num?)?.toInt();
+    return MoviePage(
+      movies: movies,
+      hasMore: pages == null ? docs.length >= limit : page < pages,
+    );
   }
 
   /// Подробности по фильму (если понадобятся).

@@ -18,114 +18,58 @@ class StatsBento extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: BentoTile(
-                icon: Icons.bolt_rounded,
-                label: 'Сегодня слов',
-                value: '${progress.todayWords}',
-                accent: cs.primary,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: BentoTile(
-                icon: Icons.history_toggle_off_rounded,
-                label: 'К повтору',
-                value: '${progress.wordsToReview}',
-                accent: cs.tertiary,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: BentoTile(
-                icon: Icons.school_rounded,
-                label: 'Изучено',
-                value: '${progress.totalWordsLearned}',
-                accent: cs.secondary,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: BentoTile(
-                icon: Icons.psychology_rounded,
-                label: 'В процессе',
-                value: '${learningCount + newCount}',
-                accent: cs.primary,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class BentoTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color accent;
-
-  const BentoTile({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.accent,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: cs.outlineVariant.withValues(alpha: 0.45),
-        ),
+    final en = Localizations.localeOf(context).languageCode == 'en';
+    final stats = [
+      (
+        Icons.add_circle_outline,
+        en ? 'Added today' : 'За сегодня',
+        progress.todayWords
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: accent, size: 20),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            value,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              color: cs.onSurface,
-              fontWeight: FontWeight.w800,
-              height: 1,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ],
+      (Icons.history_rounded, en ? 'Due' : 'К повтору', progress.wordsToReview),
+      (
+        Icons.check_circle_outline,
+        en ? 'Mastered' : 'Изучено',
+        progress.totalWordsLearned
       ),
-    );
+      (
+        Icons.timelapse_rounded,
+        en ? 'Learning' : 'В работе',
+        learningCount + newCount
+      ),
+    ];
+    return LayoutBuilder(builder: (context, box) {
+      final columns = box.maxWidth >= 550 ? 4 : 2;
+      return Wrap(spacing: 10, runSpacing: 10, children: [
+        for (final stat in stats)
+          SizedBox(
+              width: (box.maxWidth - 10 * (columns - 1)) / columns,
+              child: Card(
+                  child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children: [
+                              Expanded(
+                                  child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text('${stat.$3}',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .headlineMedium)))),
+                              Icon(stat.$1,
+                                  size: 20, color: cs.onSurfaceVariant),
+                            ]),
+                            const SizedBox(height: 6),
+                            Text(stat.$2,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: cs.onSurfaceVariant)),
+                          ])))),
+      ]);
+    });
   }
 }

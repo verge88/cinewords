@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
@@ -90,8 +91,7 @@ class _InvisibleWordsScreenState extends State<InvisibleWordsScreen> {
     _enterRecall();
   }
 
-  String _norm(String s) =>
-      s.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
+  String _norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
 
   bool _isCorrect(int i) {
     final c = _ctrl[i];
@@ -110,21 +110,19 @@ class _InvisibleWordsScreenState extends State<InvisibleWordsScreen> {
     final tt = Theme.of(context).textTheme;
 
     final hiddenTotal = _hidden.length;
-    final correctNow = _phaseRecall
-        ? _hidden.where(_isCorrect).length
-        : 0;
+    final correctNow = _phaseRecall ? _hidden.where(_isCorrect).length : 0;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Слово-невидимка'),
-        actions: [
-          IconButton(
-            tooltip: 'Заново',
-            onPressed: _restart,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
+    return PracticePage(
+      icon: Icons.visibility_off_rounded,
+      scrollBody: false,
+      title: const Text('Слово-невидимка'),
+      actions: [
+        IconButton(
+          tooltip: 'Заново',
+          onPressed: _restart,
+          icon: const Icon(Icons.refresh_rounded),
+        ),
+      ],
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -174,8 +172,8 @@ class _InvisibleWordsScreenState extends State<InvisibleWordsScreen> {
                     decoration: BoxDecoration(
                       color: cs.surfaceContainerLow,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                          color: cs.outlineVariant.withOpacity(0.3)),
+                      border:
+                          Border.all(color: cs.outlineVariant.withOpacity(0.3)),
                     ),
                     child: _phaseRecall
                         ? _buildRecallText(cs, tt)
@@ -195,8 +193,8 @@ class _InvisibleWordsScreenState extends State<InvisibleWordsScreen> {
                 FilledButton.icon(
                   onPressed: _restart,
                   icon: const Icon(Icons.refresh_rounded),
-                  label: Text(
-                      'Готово. Верно $correctNow / $hiddenTotal · Заново'),
+                  label:
+                      Text('Готово. Верно $correctNow / $hiddenTotal · Заново'),
                   style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(54)),
                 ).animate().fadeIn(),
@@ -228,7 +226,10 @@ class _InvisibleWordsScreenState extends State<InvisibleWordsScreen> {
                 color: cs.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(4),
               ),
-            ).animate().fadeIn(duration: 350.ms).blurXY(end: 6, duration: 350.ms),
+            )
+                .animate()
+                .fadeIn(duration: 350.ms)
+                .blurXY(end: 6, duration: 350.ms),
           );
         }),
       ),
@@ -254,31 +255,29 @@ class _InvisibleWordsScreenState extends State<InvisibleWordsScreen> {
               child: TextField(
                 controller: ctrl,
                 textAlign: TextAlign.center,
-                style: tt.titleMedium
-                    ?.copyWith(height: 1.0, fontWeight: FontWeight.w600),
+                style: tt.titleMedium?.copyWith(
+                    color: _isCorrect(i) ? cs.onPrimary : cs.onSurface,
+                    height: 1.0,
+                    fontWeight: FontWeight.w600),
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                      vertical: 6, horizontal: 6),
+                  contentPadding:
+                      const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
                   filled: true,
                   fillColor: _isCorrect(i)
-                      ? Colors.green.withOpacity(0.12)
+                      ? cs.primary
                       : cs.surfaceContainerHighest.withOpacity(0.4),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
                     borderSide: BorderSide(
-                      color: _isCorrect(i)
-                          ? Colors.green
-                          : cs.outlineVariant,
+                      color: _isCorrect(i) ? cs.primary : cs.outlineVariant,
                     ),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
                     borderSide: BorderSide(
-                      color: _isCorrect(i)
-                          ? Colors.green
-                          : cs.outlineVariant,
+                      color: _isCorrect(i) ? cs.primary : cs.outlineVariant,
                     ),
                   ),
                 ),

@@ -2,46 +2,70 @@ import 'package:flutter/foundation.dart';
 import 'movie_providers/provider_base.dart';
 import 'movie_providers/rivestream_provider.dart';
 import 'movie_providers/vdrk_subtitles.dart';
+import 'movie_providers/vidapi_provider.dart';
 
-/// Оркестратор провайдеров видео-потоков.
-///
-/// На начало 2026 единственный надёжный публичный JSON-источник прямых
-/// .m3u8 — Rivestream Scraper (`scrapper.rivestream.org`). Старые
-/// `vidsrc.to` / `vidsrc.xyz` / `vidzee` шифруют ссылки, `flix.1anime.app`
-/// в maintenance, `vidsrc.su` стал JS-SPA — все три выкинули.
-///
-/// Дополнительно к видео-потоку дополняем результат субтитрами от
-/// VDRK (`cache.vdrk.site`) — отдельный CDN, прямые VTT по TMDB id,
-/// используются перед запросом к SubDL.
 class MovieStreamService {
   static final List<MovieStreamProvider> _providers = [
     RivestreamProvider(),
+    VidApiProvider(),
   ];
 
   static Future<MovieStream?> fetchStream({
     required int tmdbId,
     String? imdbId,
+    int? season,
+    int? episode,
   }) async {
-    MovieStream? stream;
-    for (final p in _providers) {
-      final t = DateTime.now();
+    await for (final stream in candidates(
+        tmdbId: tmdbId, imdbId: imdbId, season: season, episode: episode)) {
+      return stream;
+    }
+    return null;
+  }
+
+  // Request the next API only if the previous one missed or failed to play.
+  static Stream<MovieStream> candidates({
+    required int? tmdbId,
+    String? imdbId,
+    int? season,
+    int? episode,
+  }) async* {
+    if (tmdbId == null || tmdbId <= 0) {
       try {
-        final s = await p.fetchStream(tmdbId: tmdbId, imdbId: imdbId);
-        final ms = DateTime.now().difference(t).inMilliseconds;
-        if (s != null) {
-          debugPrint('[MovieStream] ${p.name} OK (${ms}ms): ${s.url}');
-          stream = s;
-          break;
-        } else {
-          debugPrint('[MovieStream] ${p.name} miss (${ms}ms)');
+        final result = await VidApiProvider().fetchStream(
+            tmdbId: null,
+            imdbId: imdbId?.trim(),
+            season: season,
+            episode: episode);
+        if (result != null) yield result;
+      } catch (e) {
+        debugPrint('[MovieStream] VidApi IMDb ${e.runtimeType}');
+      }
+      return;
+    }
+    for (final p in _providers) {
+      final timer = Stopwatch()..start();
+      try {
+        final stream = await p
+            .fetchStream(
+                tmdbId: tmdbId,
+                imdbId: imdbId,
+                season: season,
+                episode: episode)
+            .timeout(const Duration(seconds: 8));
+        debugPrint(
+            '[MovieStream] ${p.name} ${stream == null ? 'miss' : 'OK'} (${timer.elapsedMilliseconds}ms)');
+        if (stream != null) {
+          yield season == null ? _filmSubtitles(stream, tmdbId) : stream;
         }
       } catch (e) {
-        debugPrint('[MovieStream] ${p.name} error: $e');
+        debugPrint(
+            '[MovieStream] ${p.name} ${e.runtimeType} (${timer.elapsedMilliseconds}ms)');
       }
     }
-    if (stream == null) return null;
+  }
 
-    // Дополняем субтитры VDRK-ссылками, если провайдер не вернул свои.
+  static MovieStream _filmSubtitles(MovieStream stream, int tmdbId) {
     final hasEn = stream.subtitleFor('en') != null;
     final hasRu = stream.subtitleFor('ru') != null;
     if (!hasEn || !hasRu) {

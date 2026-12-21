@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cinewords/models/training_session.dart';
 import 'package:cinewords/models/word_card.dart';
 import 'package:cinewords/providers/training_provider.dart';
+import 'package:cinewords/providers/vocabulary_provider.dart';
 import 'package:cinewords/services/training_question_factory.dart';
 
 WordCard word(String id,
@@ -46,6 +47,26 @@ Future<TrainingResult> finish(TrainingProvider training,
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('vocabulary groups preserve ordering and separate review counts', () {
+    final cards = [
+      for (final status in [
+        'review',
+        'learning',
+        'new',
+        'review',
+        'mastered',
+        'unknown'
+      ])
+        word(status, status: status),
+    ];
+    final groups = VocabularyGroups(cards);
+    expect(groups.all, cards);
+    expect(groups.learning, [cards[0], cards[1], cards[3]]);
+    expect(groups.learningCount, 1);
+    expect(groups.reviewCount, 2);
+    expect(groups.fresh, [cards[2]]);
+    expect(groups.mastered, [cards[4]]);
+  });
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test('answers accept punctuation, spacing, case and supported alternatives',

@@ -9,6 +9,7 @@ class QualityMenuPanel extends StatelessWidget {
   const QualityMenuPanel({
     super.key,
     required this.qualities,
+    this.allowAuto = true,
     required this.selected,
     required this.onSelected,
     this.maxHeight = 232,
@@ -17,6 +18,7 @@ class QualityMenuPanel extends StatelessWidget {
 
   /// Список вида ['1080p', '720p', ...]. 'Auto' отфильтруется автоматически.
   final List<String> qualities;
+  final bool allowAuto;
 
   /// null == авто-режим.
   final String? selected;
@@ -27,7 +29,7 @@ class QualityMenuPanel extends StatelessWidget {
 
   List<String> get _sorted {
     final list = qualities
-        .where((q) => q.trim().isNotEmpty && q.toLowerCase() != 'auto')
+        .where((q) => q.trim().isNotEmpty && q.trim().toLowerCase() != 'auto')
         .toSet()
         .toList()
       ..sort((a, b) {
@@ -40,7 +42,7 @@ class QualityMenuPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = <String?>[null, ..._sorted];
+    final items = <String?>[if (allowAuto) null, ..._sorted];
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
@@ -50,7 +52,7 @@ class QualityMenuPanel extends StatelessWidget {
           width: width,
           constraints: BoxConstraints(maxHeight: maxHeight),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.14),
+            color: const Color(0x990D1119),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
           ),
@@ -74,7 +76,9 @@ class QualityMenuPanel extends StatelessWidget {
                 ),
                 for (final q in items)
                   _QualityTile(
-                    label: q ?? 'Авто',
+                    label: q != null && int.tryParse(q) != null
+                        ? '${q}p'
+                        : q ?? 'Авто',
                     isSelected: q == selected,
                     onTap: () => onSelected(q),
                   ),

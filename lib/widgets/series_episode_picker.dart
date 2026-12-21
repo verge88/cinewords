@@ -1,8 +1,10 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/movie.dart';
 import '../models/series_episode.dart';
 import '../services/kinopoisk_service.dart';
+import '../services/cinemeta_service.dart';
 
 typedef SeasonsLoader = Future<List<SeriesSeason>> Function(int movieId);
 
@@ -14,8 +16,10 @@ class SeriesEpisodePicker extends StatefulWidget {
       required this.movie,
       required this.selection,
       required this.onChanged,
+      this.showPreviews = false,
       this.loadSeasons,
       this.onValidityChanged});
+  final bool showPreviews;
   final Movie movie;
   final EpisodeSelection selection;
   final ValueChanged<EpisodeSelection> onChanged;
@@ -59,8 +63,9 @@ class _SeriesEpisodePickerState extends State<SeriesEpisodePicker> {
     if (_loading) return;
     setState(() => _loading = true);
     try {
-      final seasons =
-          await (widget.loadSeasons ?? _service.getSeasons)(widget.movie.id);
+      final seasons = widget.loadSeasons == null && widget.movie.id < 0
+          ? await CinemetaService.seasons(widget.movie.imdbId ?? '')
+          : await (widget.loadSeasons ?? _service.getSeasons)(widget.movie.id);
       if (!mounted) return;
       if (seasons.isNotEmpty) {
         setState(() => _seasons = seasons);
@@ -136,31 +141,137 @@ class _SeriesEpisodePickerState extends State<SeriesEpisodePicker> {
           },
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          key: ValueKey('episode-${selected.season}-${selected.episode}'),
-          initialValue: hasSelected ? selected.episode : null,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Серия'),
-          hint: Text('Серия ${selected.episode}'),
-          items: [
-            for (final episode in season?.episodes ?? <SeriesEpisode>[])
-              DropdownMenuItem(
-                  value: episode.number,
-                  child: Text(
-                      '${episode.number}. ${episode.name.isEmpty ? 'Серия ${episode.number}' : episode.name}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis))
-          ],
-          onChanged: season == null
-              ? null
-              : (value) {
-                  widget.onValidityChanged?.call(true);
-                  if (value != null) {
-                    widget.onChanged(EpisodeSelection(
-                        season: selected.season, episode: value));
-                  }
-                },
-        ),
+        if (widget.showPreviews && season != null)
+          SizedBox(
+              height: 122 + MediaQuery.textScalerOf(context).scale(42),
+              child: ListView.separated(
+                  key: ValueKey('previews-${season.number}'),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: season.episodes.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) {
+                    final episode = season.episodes[index];
+                    final active = episode.number == selected.episode;
+                    final cs = Theme.of(context).colorScheme;
+                    final url = episode.previewUrl.isNotEmpty
+                        ? episode.previewUrl
+                        : widget.movie.backdropUrl.isNotEmpty
+                            ? widget.movie.backdropUrl
+                            : widget.movie.posterUrl;
+                    final fallback = ColoredBox(
+                        color: cs.surfaceContainerHighest,
+                        child: const Center(child: Icon(Icons.movie_outlined)));
+                    return Semantics(
+                        selected: active,
+                        button: true,
+                        child: SizedBox(
+                            width: 184,
+                            child: Material(
+                                color: active
+                                    ? cs.primary
+                                    : cs.surfaceContainerLow,
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(18)),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                    onTap: () {
+                                      widget.onValidityChanged?.call(true);
+                                      widget.onChanged(EpisodeSelection(
+                                          season: season.number,
+                                          episode: episode.number));
+                                    },
+                                    child: Padding(
+                                        padding: const EdgeInsets.all(3),
+                                        child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(15),
+                                                  child: SizedBox(
+                                                      height: 100,
+                                                      child: Stack(
+                                                          fit: StackFit.expand,
+                                                          children: [
+                                                            if (url.isEmpty)
+                                                              fallback
+                                                            else
+                                                              CachedNetworkImage(
+                                                                  imageUrl: url,
+                                                                  fit: BoxFit
+                                                                      .cover,
+                                                                  memCacheWidth:
+                                                                      480,
+                                                                  errorWidget: (_,
+                                                                          __,
+                                                                          ___) =>
+                                                                      fallback),
+                                                            if (active)
+                                                              const Positioned(
+                                                                  top: 8,
+                                                                  right: 8,
+                                                                  child: CircleAvatar(
+                                                                      radius:
+                                                                          13,
+                                                                      backgroundColor:
+                                                                          Colors
+                                                                              .white,
+                                                                      child: Icon(
+                                                                          Icons
+                                                                              .check_rounded,
+                                                                          color: Colors
+                                                                              .black,
+                                                                          size:
+                                                                              18))),
+                                                          ]))),
+                                              const SizedBox(height: 6),
+                                              Padding(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(horizontal: 9),
+                                                  child: Text(
+                                                      episode.name.isEmpty
+                                                          ? 'Серия ${episode.number}'
+                                                          : '${episode.number}. ${episode.name}',
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .titleSmall
+                                                          ?.copyWith(
+                                                              height: 1.3,
+                                                              color: active
+                                                                  ? cs.onPrimary
+                                                                  : cs.onSurface))),
+                                            ]))))));
+                  }))
+        else
+          DropdownButtonFormField<int>(
+            key: ValueKey('episode-${selected.season}-${selected.episode}'),
+            initialValue: hasSelected ? selected.episode : null,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Серия'),
+            hint: Text('Серия ${selected.episode}'),
+            items: [
+              for (final episode in season?.episodes ?? <SeriesEpisode>[])
+                DropdownMenuItem(
+                    value: episode.number,
+                    child: Text(
+                        '${episode.number}. ${episode.name.isEmpty ? 'Серия ${episode.number}' : episode.name}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis))
+            ],
+            onChanged: season == null
+                ? null
+                : (value) {
+                    widget.onValidityChanged?.call(true);
+                    if (value != null) {
+                      widget.onChanged(EpisodeSelection(
+                          season: selected.season, episode: value));
+                    }
+                  },
+          ),
         const SizedBox(height: 8),
         TextButton(
             onPressed: () => setState(() => _manual = true),

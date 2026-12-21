@@ -1,100 +1,148 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+import 'native_tracks.dart';
 import 'package:provider/provider.dart';
 import '../../providers/player_provider.dart';
 
 class PlayerSettingsSheet extends StatefulWidget {
+  final Player? player;
   final Future<void> Function(String? quality)? onQualityChanged;
 
-  const PlayerSettingsSheet({super.key, this.onQualityChanged});
+  final ValueChanged<double>? onSpeedChanged;
+  const PlayerSettingsSheet(
+      {super.key, this.player, this.onQualityChanged, this.onSpeedChanged});
 
   @override
   State<PlayerSettingsSheet> createState() => _PlayerSettingsSheetState();
 }
 
 class _PlayerSettingsSheetState extends State<PlayerSettingsSheet> {
-  int _tabIndex = 0;
+  late final _audio = widget.player == null
+      ? <AudioTrack>[]
+      : audioTracks(widget.player!.state.tracks);
+  late int _tabIndex = widget.onQualityChanged == null ? 1 : 0;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final pp = context.watch<PlayerProvider>();
-    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
 
     return SafeArea(
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * (isLandscape ? 0.8 : 0.6),
-        ),
-        padding: EdgeInsets.only(
-          top: 8,
-          left: 16,
-          right: 16,
-          bottom: MediaQuery.of(context).viewInsets.bottom + (isLandscape ? 8 : 24),
-        ),
-        decoration: BoxDecoration(
-          color: cs.surface,
+      child: ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Handle/Indicator
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  decoration: BoxDecoration(
-                    color: cs.outlineVariant,
-                    borderRadius: BorderRadius.circular(2),
+          child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height *
+                      (isLandscape ? 0.8 : 0.6),
+                ),
+                padding: EdgeInsets.only(
+                  top: 8,
+                  left: 16,
+                  right: 16,
+                  bottom: MediaQuery.of(context).viewInsets.bottom +
+                      (isLandscape ? 8 : 24),
+                ),
+                decoration: BoxDecoration(
+                  color: cs.surface.withValues(alpha: .78),
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Handle/Indicator
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          margin: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: cs.outlineVariant,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      // Tabs
+                      Wrap(
+                        alignment: WrapAlignment.spaceEvenly,
+                        children: [
+                          if (_audio.length > 1)
+                            _TabButton(
+                                icon: Icons.audiotrack_rounded,
+                                label: 'Звук',
+                                isActive: _tabIndex == 3,
+                                onTap: () => setState(() => _tabIndex = 3)),
+                          if (widget.onQualityChanged != null)
+                            _TabButton(
+                              icon: Icons.high_quality_rounded,
+                              label: 'Качество',
+                              isActive: _tabIndex == 0,
+                              onTap: () => setState(() => _tabIndex = 0),
+                            ),
+                          _TabButton(
+                            icon: Icons.speed_rounded,
+                            label: 'Скорость',
+                            isActive: _tabIndex == 1,
+                            onTap: () => setState(() => _tabIndex = 1),
+                          ),
+                          _TabButton(
+                            icon: Icons.subtitles_rounded,
+                            label: 'Субтитры',
+                            isActive: _tabIndex == 2,
+                            onTap: () => setState(() => _tabIndex = 2),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      // Content
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        child: _buildContent(pp),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              // Tabs
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _TabButton(
-                    icon: Icons.high_quality_rounded,
-                    label: 'Quality',
-                    isActive: _tabIndex == 0,
-                    onTap: () => setState(() => _tabIndex = 0),
-                  ),
-                  _TabButton(
-                    icon: Icons.speed_rounded,
-                    label: 'Speed',
-                    isActive: _tabIndex == 1,
-                    onTap: () => setState(() => _tabIndex = 1),
-                  ),
-                  _TabButton(
-                    icon: Icons.subtitles_rounded,
-                    label: 'Subtitles',
-                    isActive: _tabIndex == 2,
-                    onTap: () => setState(() => _tabIndex = 2),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              // Content
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: _buildContent(pp),
-              ),
-            ],
-          ),
-        ),
-      ),
+              ))),
     );
   }
 
   Widget _buildContent(PlayerProvider pp) {
     switch (_tabIndex) {
+      case 3:
+        final player = widget.player!;
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final track in _audio)
+            ListTile(
+              selected: track.id == player.state.track.audio.id,
+              title:
+                  Text(track.title ?? track.language ?? 'Дорожка ${track.id}'),
+              trailing: track.id == player.state.track.audio.id
+                  ? const Icon(Icons.check_rounded)
+                  : null,
+              onTap: () async {
+                try {
+                  await player.setAudioTrack(track);
+                  if (mounted) Navigator.pop(context);
+                } catch (_) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Не удалось сменить звуковую дорожку')));
+                  }
+                }
+              },
+            )
+        ]);
       case 0:
         return _QualityTab(pp: pp, onQualityChanged: widget.onQualityChanged);
       case 1:
-        return _SpeedTab(pp: pp);
+        return _SpeedTab(pp: pp, onSpeedChanged: widget.onSpeedChanged);
       case 2:
         return _SubtitlesTab(pp: pp);
       default:
@@ -119,22 +167,30 @@ class _TabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final color = isActive ? cs.primary : cs.onSurfaceVariant;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, color: color),
-            const SizedBox(height: 4),
-            Text(label, style: TextStyle(color: color, fontSize: 13, fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
-          ],
-        ),
-      ),
-    );
+    final color = isActive ? cs.surface : cs.onSurfaceVariant;
+    return Material(
+        color: isActive ? cs.onSurface : Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.all(8.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: color),
+                const SizedBox(height: 4),
+                Text(label,
+                    style: TextStyle(
+                        color: color,
+                        fontSize: 13,
+                        fontWeight:
+                            isActive ? FontWeight.w600 : FontWeight.normal)),
+              ],
+            ),
+          ),
+        ));
   }
 }
 
@@ -151,23 +207,19 @@ class _QualityTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final manualQualities = pp.availableQualities
         .where(
-          (quality) =>
-              quality.isNotEmpty &&
-              quality.toLowerCase() != 'auto',
+          (quality) => quality.isNotEmpty && quality.toLowerCase() != 'auto',
         )
         .toSet()
         .toList()
       ..sort((a, b) {
-        final aHeight =
-            int.tryParse(a.replaceAll('p', '')) ?? 0;
-        final bHeight =
-            int.tryParse(b.replaceAll('p', '')) ?? 0;
+        final aHeight = int.tryParse(a.replaceAll('p', '')) ?? 0;
+        final bHeight = int.tryParse(b.replaceAll('p', '')) ?? 0;
 
         return bHeight.compareTo(aHeight);
       });
 
     final qualities = <String?>[
-      null,
+      if (pp.qualityAuto) null,
       ...manualQualities,
     ];
 
@@ -180,12 +232,9 @@ class _QualityTab extends StatelessWidget {
           value: quality,
           groupValue: pp.selectedQuality,
           title: Text(
-            quality == null
-                ? 'Auto (Adaptive)'
-                : quality,
+            quality ?? 'Автоматически',
           ),
-          activeColor:
-              Theme.of(context).colorScheme.primary,
+          activeColor: Theme.of(context).colorScheme.primary,
           onChanged: (value) {
             Navigator.pop(context);
             onQualityChanged?.call(value);
@@ -196,16 +245,16 @@ class _QualityTab extends StatelessWidget {
   }
 }
 
-
 class _SpeedTab extends StatelessWidget {
   final PlayerProvider pp;
-  
-  const _SpeedTab({required this.pp});
+
+  final ValueChanged<double>? onSpeedChanged;
+  const _SpeedTab({required this.pp, this.onSpeedChanged});
 
   @override
   Widget build(BuildContext context) {
-    final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-    
+    final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
     return Padding(
       key: const ValueKey('speed'),
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
@@ -221,7 +270,7 @@ class _SpeedTab extends StatelessWidget {
             onSelected: (selected) {
               if (selected) {
                 pp.setPlaybackSpeed(s);
-                // Player speed needs to be set from player instance, doing it in PlayerScreen
+                onSpeedChanged?.call(s);
               }
             },
           );
@@ -233,7 +282,7 @@ class _SpeedTab extends StatelessWidget {
 
 class _SubtitlesTab extends StatelessWidget {
   final PlayerProvider pp;
-  
+
   const _SubtitlesTab({required this.pp});
 
   @override
@@ -264,9 +313,18 @@ class _SubtitlesTab extends StatelessWidget {
           ),
         ),
         const Divider(),
+        Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+                onPressed: () {
+                  pp.setSubtitleScale(1);
+                  pp.setSubtitleBottomPadding(80);
+                },
+                icon: const Icon(Icons.restart_alt_rounded),
+                label: const Text('Сбросить размер и высоту'))),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-          child: Text('Size'),
+          child: Text('Размер текста'),
         ),
         Slider(
           value: pp.subtitleScale,
@@ -278,7 +336,7 @@ class _SubtitlesTab extends StatelessWidget {
         ),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-          child: Text('Position (Height)'),
+          child: Text('Высота субтитров'),
         ),
         Slider(
           value: pp.subtitleBottomPadding,

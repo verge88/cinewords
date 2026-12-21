@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show LicenseRegistry, LicenseEntryWithLineBreaks;
 import 'package:cinewords/services/video_catalog_runner.dart';
 import 'package:cinewords/services/video_catalog_service.dart';
 import 'package:flutter/material.dart';
@@ -11,12 +13,17 @@ import 'config/supabase_config.dart';
 import 'providers/auth_provider.dart';
 import 'providers/locale_provider.dart';
 import 'providers/player_provider.dart';
+import 'providers/movie_player_preference.dart';
 import 'providers/theme_provider.dart';
 import 'providers/video_provider.dart';
 import 'providers/vocabulary_provider.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(
+        const ['Manrope'], await rootBundle.loadString('assets/fonts/OFL.txt'));
+  });
   MediaKit.ensureInitialized();
   await SupabaseConfig.initialize();
 
@@ -24,9 +31,12 @@ Future<void> main() async {
   // Здесь включаем только edge-to-edge, не фиксируя light/dark режим.
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
+  final moviePlayer = MoviePlayerPreference();
+  await moviePlayer.load();
   runApp(
     MultiProvider(
       providers: [
+        ChangeNotifierProvider.value(value: moviePlayer),
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
         ChangeNotifierProvider(create: (_) => LocaleProvider()),
         ChangeNotifierProvider(create: (_) => AuthProvider()),

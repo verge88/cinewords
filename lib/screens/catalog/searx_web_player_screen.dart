@@ -32,11 +32,18 @@ class _SearxWebPlayerScreenState extends State<SearxWebPlayerScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: Text(
-          widget.video.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        titleSpacing: 4,
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.video.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium),
+          Text(uri.host,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ]),
         actions: [
           IconButton(
             tooltip: 'Открыть в браузере',

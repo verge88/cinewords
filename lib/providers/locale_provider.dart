@@ -31,10 +31,12 @@ class LocaleProvider extends ChangeNotifier {
       final saved = prefs.getString(_languageKey);
       if (saved == null) return;
 
-      _language = AppLanguage.values.firstWhere(
+      final language = AppLanguage.values.firstWhere(
         (value) => value.name == saved,
         orElse: () => AppLanguage.ru,
       );
+      if (_language == language) return;
+      _language = language;
       notifyListeners();
     } catch (_) {
       // Оставляем русский язык по умолчанию, если prefs недоступны.

@@ -4,6 +4,7 @@ import 'video_item.dart';
 import 'series_episode.dart';
 
 class Movie extends Equatable {
+  final MovieInfo info;
   final int id;
   final String title;
   final String overview;
@@ -32,6 +33,7 @@ class Movie extends Equatable {
   final String? archiveId;
 
   const Movie({
+    this.info = const MovieInfo(),
     required this.id,
     required this.title,
     required this.overview,
@@ -68,6 +70,7 @@ class Movie extends Equatable {
     }
 
     return Movie(
+      info: MovieInfo.fromJson(json),
       id: json['id'] as int,
       title: (json['name'] as String?)?.isNotEmpty == true
           ? json['name'] as String
@@ -85,8 +88,8 @@ class Movie extends Equatable {
           const ['tv-series', 'animated-series'].contains(json['type']) ||
           seasons.isNotEmpty,
       seasons: seasons,
-      imdbId: externalId?['imdb'] as String?,
-      tmdbId: (externalId?['tmdb'] as num?)?.toInt(),
+      imdbId: externalId?['imdb']?.toString().trim(),
+      tmdbId: int.tryParse('${externalId?['tmdb']}'),
     );
   }
 
@@ -96,12 +99,27 @@ class Movie extends Equatable {
   String get _vidSparkId {
     final imdb = imdbId?.trim();
 
-    if (imdb != null && imdb.isNotEmpty) {
+    if (imdb != null && RegExp(r'^tt\d+$').hasMatch(imdb)) {
       return imdb;
     }
 
-    return tmdbId?.toString() ?? '';
+    return (tmdbId ?? 0) > 0 ? tmdbId.toString() : '';
   }
+
+  Movie withPlaybackIds(Movie other) => Movie(
+      id: id,
+      title: title,
+      overview: overview,
+      posterUrl: posterUrl,
+      backdropUrl: backdropUrl,
+      releaseDate: releaseDate,
+      voteAverage: voteAverage,
+      isSeries: isSeries,
+      seasons: seasons,
+      info: info,
+      archiveId: archiveId,
+      imdbId: RegExp(r'^tt\d+$').hasMatch(imdbId ?? '') ? imdbId : other.imdbId,
+      tmdbId: (tmdbId ?? 0) > 0 ? tmdbId : other.tmdbId);
 
   bool get isPlayable {
     if (archiveId != null && archiveId!.trim().isNotEmpty) {
@@ -165,4 +183,89 @@ class Movie extends Equatable {
         isSeries,
         seasons,
       ];
+}
+
+String _value(dynamic value) => value is String ? value.trim() : '';
+
+class MovieCredit {
+  final String name, role, image;
+  const MovieCredit(this.name, this.role, this.image);
+}
+
+class MovieInfo {
+  final List<MovieCredit> cast, crew, studios;
+  final List<String> genres, countries, networks;
+  final String originalTitle, runtime, age;
+  const MovieInfo(
+      {this.cast = const [],
+      this.crew = const [],
+      this.studios = const [],
+      this.genres = const [],
+      this.countries = const [],
+      this.networks = const [],
+      this.originalTitle = '',
+      this.runtime = '',
+      this.age = ''});
+
+  factory MovieInfo.fromJson(Map<String, dynamic> json) {
+    Iterable<Map> entries(dynamic v) =>
+        v is List ? v.whereType<Map>() : const [];
+    String name(Map p) =>
+        _value(p['name']).isNotEmpty ? _value(p['name']) : _value(p['enName']);
+    List<String> names(dynamic v) =>
+        entries(v).map(name).where((n) => n.isNotEmpty).toSet().toList();
+    const jobs = {
+      'director': 'Режиссёр',
+      'writer': 'Сценарист',
+      'operator': 'Оператор',
+      'composer': 'Композитор',
+      'producer': 'Продюсер',
+      'designer': 'Художник',
+      'editor': 'Монтаж',
+      'voice_actor': 'Озвучка'
+    };
+    final cast = <MovieCredit>[],
+        crew = <MovieCredit>[],
+        studios = <MovieCredit>[];
+    final seen = <String>{};
+    for (final p in entries(json['persons'])) {
+      final job = _value(p['enProfession']).toLowerCase();
+      final profession = _value(p['profession']);
+      final actor = job == 'actor' ||
+          profession.toLowerCase().startsWith('актер') ||
+          profession.toLowerCase().startsWith('актёр');
+      final role = actor ? _value(p['description']) : jobs[job] ?? profession;
+      if (name(p).isEmpty || !seen.add('${p['id'] ?? name(p)}:$job:$role')) {
+        continue;
+      }
+      (actor ? cast : crew).add(MovieCredit(name(p), role, _value(p['photo'])));
+    }
+    int order(MovieCredit c) => c.role.startsWith('Режисс')
+        ? 0
+        : c.role.startsWith('Сценар')
+            ? 1
+            : 2;
+    crew.sort((a, b) => order(a).compareTo(order(b)));
+    for (final s in entries(json['productionCompanies'])) {
+      final logo = s['logo'];
+      final url = _value(s['url']);
+      if (name(s).isNotEmpty) {
+        studios.add(MovieCredit(name(s), '',
+            url.isNotEmpty ? url : _value(logo is Map ? logo['url'] : logo)));
+      }
+    }
+    final networks = json['networks'];
+    final minutes = json['seriesLength'] ?? json['movieLength'];
+    final age = json['ageRating'];
+    return MovieInfo(
+        cast: cast,
+        crew: crew,
+        studios: studios,
+        genres: names(json['genres']),
+        countries: names(json['countries']),
+        networks: names(networks is Map ? networks['items'] : networks),
+        originalTitle: _value(json['alternativeName']),
+        runtime: minutes is num && minutes > 0 ? '${minutes.toInt()} мин' : '',
+        age: age is num ? '${age.toInt()}+' : '');
+  }
 }

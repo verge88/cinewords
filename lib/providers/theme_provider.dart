@@ -19,7 +19,7 @@ class ThemeProvider extends ChangeNotifier {
   static const String _themeKey = 'preferred_theme_mode';
   static const String _paletteKey = 'preferred_color_palette';
 
-  AppThemeMode _themeMode = AppThemeMode.system;
+  AppThemeMode _themeMode = AppThemeMode.monochrome;
   AppColorPalette _colorPalette = AppColorPalette.systemDynamic;
 
   ThemeProvider() {
@@ -63,6 +63,7 @@ class ThemeProvider extends ChangeNotifier {
       final savedMode = prefs.getString(_themeKey);
       final savedPalette = prefs.getString(_paletteKey);
 
+      final previous = (_themeMode, _colorPalette);
       if (savedMode != null) {
         _themeMode = AppThemeMode.values.firstWhere(
           (value) => value.name == savedMode,
@@ -77,7 +78,7 @@ class ThemeProvider extends ChangeNotifier {
         );
       }
 
-      notifyListeners();
+      if (previous != (_themeMode, _colorPalette)) notifyListeners();
     } catch (_) {
       // Оставляем безопасные значения по умолчанию, если prefs недоступны.
     }

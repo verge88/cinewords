@@ -39,10 +39,14 @@ class TrainingProvider extends ChangeNotifier {
   bool _disposed = false;
   String get _key => 'cinewords.training.v1.$userId';
   TrainingResult? get latest => history.isEmpty ? null : history.last;
-  List<TrainingResult> get today =>
-      history.where((r) => _date(r.completedAt) == _date(_now())).toList();
-  int get todayCount => today.fold(0, (count, r) => count + r.total);
-  int get todayXp => today.fold(0, (xp, r) => xp + r.xp);
+  Iterable<TrainingResult> get _todayResults {
+    final date = _date(_now());
+    return history.where((r) => _date(r.completedAt) == date);
+  }
+
+  List<TrainingResult> get today => _todayResults.toList();
+  int get todayCount => _todayResults.fold(0, (count, r) => count + r.total);
+  int get todayXp => _todayResults.fold(0, (xp, r) => xp + r.xp);
   static const dailyGoal = 10;
 
   int get streak {

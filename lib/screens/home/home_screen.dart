@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/user_progress.dart';
@@ -10,7 +10,9 @@ import '../../providers/auth_provider.dart';
 import '../../providers/video_provider.dart';
 import '../../providers/vocabulary_provider.dart';
 import '../../services/supabase_service.dart';
-import '../../widgets/progress_ring.dart';
+import '../../services/kinopoisk_service.dart';
+import '../../widgets/tab_chrome.dart';
+import '../../widgets/daily_dial.dart';
 import '../../widgets/video_card.dart';
 import '../catalog/catalog_screen.dart';
 import '../catalog/favorites_screen.dart';
@@ -22,7 +24,7 @@ import '../profile/profile_screen.dart';
 import '../vocabulary/vocabulary_screen.dart';
 
 const double _gutter = 20;
-const double _sectionGap = 28;
+const double _sectionGap = 20;
 const double _railItemWidth = 280;
 
 /// Высота горизонтальной карточки учитывает 16:9-превью и системный масштаб
@@ -59,7 +61,12 @@ class HomeScope extends InheritedWidget {
 }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen(
+      {super.key,
+      this.loadProgress = SupabaseService.getUserProgress,
+      this.catalogService});
+  final Future<UserProgress> Function() loadProgress;
+  final KinopoiskService? catalogService;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -68,6 +75,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final ValueNotifier<UserProgress?> _progress = ValueNotifier(null);
   HomeTab _tab = HomeTab.home;
+  bool _isBottomNavigationVisible = true;
+  late final _feed = _HomeFeed(progress: _progress);
 
   @override
   void initState() {
@@ -96,13 +105,31 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadProgress() async {
-    final progress = await SupabaseService.getUserProgress();
+    final progress = await widget.loadProgress();
     if (mounted) _progress.value = progress;
   }
 
   void _openTab(HomeTab tab) {
     if (tab == _tab) return;
-    setState(() => _tab = tab);
+    setState(() {
+      _tab = tab;
+      _isBottomNavigationVisible = true;
+    });
+  }
+
+  bool _onUserScroll(UserScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical ||
+        notification.direction == ScrollDirection.idle ||
+        MediaQuery.sizeOf(context).width >= 840) {
+      return false;
+    }
+
+    final visible = notification.direction != ScrollDirection.reverse;
+    if (visible != _isBottomNavigationVisible) {
+      setState(() => _isBottomNavigationVisible = visible);
+    }
+    return false;
   }
 
   @override
@@ -111,64 +138,54 @@ class _HomeScreenState extends State<HomeScreen> {
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
 
-    final overlayStyle = (isDark
-            ? SystemUiOverlayStyle.light
-            : SystemUiOverlayStyle.dark)
-        .copyWith(
+    final overlayStyle =
+        (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+            .copyWith(
       statusBarColor: Colors.transparent,
-      systemNavigationBarColor: cs.surfaceContainer,
+      systemNavigationBarColor: cs.surfaceContainerLow,
       statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
       systemNavigationBarIconBrightness:
           isDark ? Brightness.light : Brightness.dark,
     );
 
+    final rail = MediaQuery.sizeOf(context).width >= 840;
+    final navigation = TabNavigation(
+        index: _tab.index,
+        vertical: rail,
+        visible: _isBottomNavigationVisible,
+        onChanged: (index) => _openTab(HomeTab.values[index]));
     return HomeScope(
       openTab: _openTab,
       reload: _loadHomeData,
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: overlayStyle,
-        child: Scaffold(
-          backgroundColor: cs.surface,
-          body: _LazyIndexedStack(
-            index: _tab.index,
-            builders: [
-              (_) => _HomeFeed(progress: _progress),
-              (_) => const CatalogScreen(),
-              (_) => const MovieCatalogScreen(),
-              (_) => const VocabularyScreen(),
-              (_) => const ProfileScreen(),
-            ],
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab.index,
-            onDestinationSelected: (index) => _openTab(HomeTab.values[index]),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home_rounded),
-                label: 'Главная',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.explore_outlined),
-                selectedIcon: Icon(Icons.explore_rounded),
-                label: 'Видео',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.movie_outlined),
-                selectedIcon: Icon(Icons.movie_rounded),
-                label: 'Фильмы',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.school_outlined),
-                selectedIcon: Icon(Icons.school_rounded),
-                label: 'Слова',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.person_outline_rounded),
-                selectedIcon: Icon(Icons.person_rounded),
-                label: 'Профиль',
-              ),
-            ],
+        child: BottomNavigationScope(
+          isVisible: _isBottomNavigationVisible,
+          child: Scaffold(
+            backgroundColor: cs.surface,
+            extendBody: !rail,
+            body: Row(children: [
+              if (rail) navigation,
+              Expanded(
+                  key: const ValueKey('tab-content'),
+                  child: NotificationListener<UserScrollNotification>(
+                      onNotification: _onUserScroll,
+                      child: Center(
+                          child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 1120),
+                              child: _LazyIndexedStack(
+                                index: _tab.index,
+                                builders: [
+                                  (_) => _feed,
+                                  (_) => const CatalogScreen(),
+                                  (_) => MovieCatalogScreen(
+                                      catalogService: widget.catalogService),
+                                  (_) => const VocabularyScreen(),
+                                  (_) => const ProfileScreen(),
+                                ],
+                              ))))),
+            ]),
+            bottomNavigationBar: rail ? null : navigation,
           ),
         ),
       ),
@@ -212,7 +229,8 @@ class _LazyIndexedStackState extends State<_LazyIndexedStack> {
       children: [
         for (var i = 0; i < widget.builders.length; i++)
           if (_activated[i])
-            widget.builders[i](context)
+            TickerMode(
+                enabled: i == widget.index, child: widget.builders[i](context))
           else
             const SizedBox.shrink(),
       ],
@@ -238,27 +256,23 @@ class _HomeFeed extends StatelessWidget {
             parent: AlwaysScrollableScrollPhysics(),
           ),
           slivers: [
-            SliverToBoxAdapter(
-              child: const _TopBar().entrance(0),
-            ),
-            SliverToBoxAdapter(
-              child: _LearningDashboard(progress: progress).entrance(1),
-            ),
-            SliverToBoxAdapter(
-              child: const _QuickActions().entrance(2),
-            ),
-            SliverToBoxAdapter(
-              child: _ReviewPrompt(progress: progress).entrance(3),
-            ),
-            SliverToBoxAdapter(
-              child: const _ContinueSection().entrance(4),
-            ),
-            SliverToBoxAdapter(
-              child: const _FeaturedSection().entrance(5),
-            ),
-            SliverToBoxAdapter(
-              child: const _TrendingSection().entrance(6),
-            ),
+            SliverList.list(children: [
+              const _TopBar(),
+              LayoutBuilder(builder: (context, box) {
+                final goal = _LearningDashboard(progress: progress);
+                const actions = _QuickActions();
+                if (box.maxWidth < 760)
+                  return Column(children: [goal, actions]);
+                return Row(children: [
+                  Expanded(child: goal),
+                  Expanded(child: actions)
+                ]);
+              }),
+              _ReviewPrompt(progress: progress),
+              const _ContinueSection(),
+              const _FeaturedSection(),
+            ]),
+            const _TrendingSection(),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -269,7 +283,7 @@ class _HomeFeed extends StatelessWidget {
                 ),
                 child: _AddVideoBanner(
                   onTap: () => _showAddVideoSheet(context),
-                ).entrance(7),
+                ),
               ),
             ),
           ],
@@ -277,14 +291,6 @@ class _HomeFeed extends StatelessWidget {
       ),
     );
   }
-}
-
-extension _Entrance on Widget {
-  Widget entrance(int order) => animate(
-        delay: Duration(milliseconds: 45 * order),
-      )
-          .fadeIn(duration: 260.ms, curve: Curves.easeOut)
-          .slideY(begin: 0.025, end: 0, curve: Curves.easeOutCubic);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -306,73 +312,76 @@ class _TopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final userName = context.select<AuthProvider, String>((auth) => auth.displayName);
+    final userName =
+        context.select<AuthProvider, String>((auth) => auth.displayName);
     final scope = HomeScope.of(context);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(_gutter, 10, _gutter, 18),
-      child: Row(
-        children: [
-          InkWell(
-            onTap: () => scope.openTab(HomeTab.profile),
-            borderRadius: BorderRadius.circular(18),
-            child: Ink(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                color: cs.primaryContainer,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Center(
-                child: Text(
-                  _initials(userName),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: cs.onPrimaryContainer,
-                    fontWeight: FontWeight.w800,
+    return FrostedHeader(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(_gutter, 16, _gutter, 20),
+        child: Row(
+          children: [
+            InkWell(
+              onTap: () => scope.openTab(HomeTab.profile),
+              borderRadius: BorderRadius.circular(18),
+              child: Ink(
+                width: 50,
+                height: 50,
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHigh,
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Text(
+                    _initials(userName),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: cs.onPrimaryContainer,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _greeting,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _greeting,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  userName.trim().isEmpty ? 'Гость' : userName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
+                  const SizedBox(height: 2),
+                  Text(
+                    userName.trim().isEmpty ? 'Гость' : userName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          _ToolbarButton(
-            tooltip: 'Словарь',
-            icon: Icons.search_rounded,
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const FullDictionaryScreen()),
+            _ToolbarButton(
+              tooltip: 'Словарь',
+              icon: Icons.search_rounded,
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const FullDictionaryScreen()),
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          _ToolbarButton(
-            tooltip: 'Добавить видео',
-            icon: Icons.add_rounded,
-            emphasized: true,
-            onPressed: () => _showAddVideoSheet(context),
-          ),
-        ],
+            const SizedBox(width: 8),
+            _ToolbarButton(
+              tooltip: 'Добавить видео',
+              icon: Icons.add_rounded,
+              emphasized: true,
+              onPressed: () => _showAddVideoSheet(context),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -399,10 +408,9 @@ class _ToolbarButton extends StatelessWidget {
       tooltip: tooltip,
       onPressed: onPressed,
       icon: Icon(icon),
-      color: emphasized ? cs.onPrimaryContainer : cs.onSurface,
+      color: emphasized ? cs.onPrimary : cs.onSurface,
       style: IconButton.styleFrom(
-        backgroundColor:
-            emphasized ? cs.primaryContainer : cs.surfaceContainerHigh,
+        backgroundColor: emphasized ? cs.primary : cs.surfaceContainerHigh,
         minimumSize: const Size(46, 46),
       ),
     );
@@ -417,8 +425,9 @@ String _initials(String name) {
       .toList(growable: false);
 
   if (parts.isEmpty) return 'CW';
-  if (parts.length == 1) return parts.first[0].toUpperCase();
-  return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+  if (parts.length == 1) return parts.first.characters.first.toUpperCase();
+  return '${parts[0].characters.first}${parts[1].characters.first}'
+      .toUpperCase();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -437,288 +446,15 @@ class _LearningDashboard extends StatelessWidget {
       builder: (context, value, _) {
         return Padding(
           padding: const EdgeInsets.fromLTRB(_gutter, 0, _gutter, _sectionGap),
-          child: _DashboardCard(
+          child: DailyDial(
             progress: value ?? const UserProgress(),
-            isLoading: value == null,
+            loading: value == null,
           ),
         );
       },
     );
   }
 }
-
-class _DashboardCard extends StatelessWidget {
-  const _DashboardCard({
-    required this.progress,
-    required this.isLoading,
-  });
-
-  final UserProgress progress;
-  final bool isLoading;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    final start = Color.alphaBlend(
-      cs.primary.withValues(alpha: 0.08),
-      cs.surfaceContainerLow,
-    );
-    final end = Color.alphaBlend(
-      cs.tertiary.withValues(alpha: 0.08),
-      cs.surfaceContainer,
-    );
-
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [start, end],
-        ),
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(
-          color: cs.outlineVariant.withValues(alpha: 0.55),
-        ),
-      ),
-      padding: const EdgeInsets.all(20),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 540;
-
-          final progressBlock = _DailyProgressBlock(
-            progress: progress,
-            isLoading: isLoading,
-          );
-
-          final metrics = _MetricGrid(
-            progress: progress,
-            isLoading: isLoading,
-          );
-
-          if (wide) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(flex: 5, child: progressBlock),
-                const SizedBox(width: 16),
-                Expanded(flex: 6, child: metrics),
-              ],
-            );
-          }
-
-          return Column(
-            children: [
-              progressBlock,
-              const SizedBox(height: 18),
-              metrics,
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _DailyProgressBlock extends StatelessWidget {
-  const _DailyProgressBlock({
-    required this.progress,
-    required this.isLoading,
-  });
-
-  final UserProgress progress;
-  final bool isLoading;
-
-  String get _hint {
-    if (isLoading) return 'Собираем прогресс…';
-    if (progress.dailyProgressPercent >= 1) return 'Цель дня выполнена';
-    if (progress.todayMinutes == 0) return 'Начните с короткого видео';
-
-    final left = (progress.dailyGoalMinutes - progress.todayMinutes)
-        .clamp(0, 999)
-        .toInt();
-    return 'Осталось $left ${_plural(left, 'минута', 'минуты', 'минут')}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        children: [
-          ProgressRing(
-            progress: progress.dailyProgressPercent,
-            size: 90,
-            strokeWidth: 8,
-            color: cs.primary,
-            backgroundColor: cs.primary.withValues(alpha: 0.14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  isLoading ? '—' : '${progress.todayMinutes}',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    color: cs.onSurface,
-                    fontWeight: FontWeight.w800,
-                    height: 1,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'мин',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  'Сегодня',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: cs.primary,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${progress.todayMinutes} / ${progress.dailyGoalMinutes} минут',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  _hint,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    height: 1.25,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MetricGrid extends StatelessWidget {
-  const _MetricGrid({
-    required this.progress,
-    required this.isLoading,
-  });
-
-  final UserProgress progress;
-  final bool isLoading;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
-    return Row(
-      children: [
-        Expanded(
-          child: _MetricCard(
-            icon: Icons.local_fire_department_rounded,
-            value: isLoading ? '—' : '${progress.streakDays}',
-            label: 'серия дней',
-            accent: cs.tertiary,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _MetricCard(
-            icon: Icons.school_rounded,
-            value: isLoading ? '—' : '${progress.totalWordsLearned}',
-            label: 'слов изучено',
-            accent: cs.secondary,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.icon,
-    required this.value,
-    required this.label,
-    required this.accent,
-  });
-
-  final IconData icon;
-  final String value;
-  final String label;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-
-    return Container(
-      constraints: const BoxConstraints(minHeight: 132),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest.withValues(alpha: 0.42),
-        borderRadius: BorderRadius.circular(22),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: Icon(icon, color: accent, size: 21),
-          ),
-          const SizedBox(height: 13),
-          Text(
-            value,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              height: 1,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: cs.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Быстрые действия
-// ─────────────────────────────────────────────────────────────────────────────
 
 class _QuickActions extends StatelessWidget {
   const _QuickActions();
@@ -734,10 +470,10 @@ class _QuickActions extends StatelessWidget {
     final actions = <_QuickActionData>[
       _QuickActionData(
         icon: Icons.fitness_center_rounded,
-        title: 'Упражнения',
-        subtitle: 'Тренажёры слов',
-        background: cs.primaryContainer,
-        foreground: cs.onPrimaryContainer,
+        title: 'Тренировки',
+        subtitle: 'Практика',
+        background: cs.onSurface,
+        foreground: cs.surface,
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const ExercisesHubScreen()),
         ),
@@ -745,7 +481,7 @@ class _QuickActions extends StatelessWidget {
       _QuickActionData(
         icon: Icons.menu_book_rounded,
         title: 'Словарь',
-        subtitle: 'Поиск и перевод',
+        subtitle: 'Перевод',
         background: cs.secondaryContainer,
         foreground: cs.onSecondaryContainer,
         onTap: () => Navigator.of(context).push(
@@ -755,7 +491,7 @@ class _QuickActions extends StatelessWidget {
       _QuickActionData(
         icon: Icons.school_rounded,
         title: 'Мои слова',
-        subtitle: inProgress > 0 ? '$inProgress в изучении' : 'Начать повторение',
+        subtitle: inProgress > 0 ? '$inProgress в изучении' : 'Повторение',
         background: cs.tertiaryContainer,
         foreground: cs.onTertiaryContainer,
         onTap: () => scope.openTab(HomeTab.words),
@@ -763,7 +499,7 @@ class _QuickActions extends StatelessWidget {
       _QuickActionData(
         icon: Icons.movie_filter_rounded,
         title: 'Фильмы',
-        subtitle: 'Учиться по сценам',
+        subtitle: 'По сценам',
         background: cs.surfaceContainerHighest,
         foreground: cs.onSurface,
         onTap: () => scope.openTab(HomeTab.movies),
@@ -775,14 +511,9 @@ class _QuickActions extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _SectionTitle(
-            title: 'Быстрый старт',
-            subtitle: 'Продолжите обучение в один тап',
-          ),
-          const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 760 ? 4 : 2;
+              final columns = constraints.maxWidth >= 600 ? 4 : 2;
               const gap = 12.0;
               final width =
                   (constraints.maxWidth - gap * (columns - 1)) / columns;
@@ -833,60 +564,38 @@ class _QuickActionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
+    final cs = theme.colorScheme;
     return Material(
-      color: data.background,
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: data.onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: data.foreground.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(data.icon, color: data.foreground, size: 21),
-                  ),
-                  const Spacer(),
-                  Icon(
-                    Icons.arrow_outward_rounded,
-                    size: 18,
-                    color: data.foreground.withValues(alpha: 0.62),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              Text(
-                data.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: data.foreground,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                data.subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: data.foreground.withValues(alpha: 0.72),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+            onTap: data.onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+                child: Row(children: [
+                  CircleAvatar(
+                      radius: 17,
+                      backgroundColor: data.background,
+                      child: Icon(data.icon, color: data.foreground, size: 18)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(data.title,
+                                style: theme.textTheme.titleSmall)),
+                        const SizedBox(height: 3),
+                        Text(data.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall
+                                ?.copyWith(color: cs.onSurfaceVariant)),
+                      ])),
+                ]))));
   }
 }
 
@@ -1022,21 +731,18 @@ class _ContinueSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<VideoProvider>(
-      builder: (context, videos, _) {
-        final favorites = videos.favoriteVideos;
-        if (favorites.isEmpty) return const SizedBox.shrink();
+    final favorites =
+        context.select<VideoProvider, List<VideoItem>>((v) => v.favoriteVideos);
+    if (favorites.isEmpty) return const SizedBox.shrink();
 
-        return _VideoSection(
-          title: 'Продолжить',
-          subtitle: 'Ваши сохранённые видео',
-          actionLabel: 'Все',
-          onAction: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const FavoritesScreen()),
-          ),
-          child: _VideoRail(videos: favorites),
-        );
-      },
+    return _VideoSection(
+      title: 'Продолжить',
+      subtitle: 'Ваши сохранённые видео',
+      actionLabel: 'Все',
+      onAction: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const FavoritesScreen()),
+      ),
+      child: _VideoRail(videos: favorites),
     );
   }
 }
@@ -1050,7 +756,7 @@ class _FeaturedSection extends StatelessWidget {
       (provider) => provider.featuredVideos,
     );
     final isLoading = context.select<VideoProvider, bool>(
-      (provider) => provider.isLoading,
+      (provider) => provider.featuredVideos.isEmpty && provider.isLoading,
     );
     final scope = HomeScope.of(context);
 
@@ -1082,33 +788,40 @@ class _TrendingSection extends StatelessWidget {
       (provider) => provider.trendingVideos,
     );
     final isLoading = context.select<VideoProvider, bool>(
-      (provider) => provider.isLoading,
+      (provider) => provider.trendingVideos.isEmpty && provider.isLoading,
     );
     final scope = HomeScope.of(context);
 
-    if (trending.isEmpty && !isLoading) return const SizedBox.shrink();
-
-    return _VideoSection(
-      title: 'Популярное сейчас',
-      subtitle: 'Видео для практики живой речи',
-      actionLabel: trending.isEmpty ? null : 'Все',
-      onAction: trending.isEmpty ? null : () => scope.openTab(HomeTab.videos),
-      child: trending.isEmpty
-          ? const _ListSkeleton()
-          : Padding(
-              padding: const EdgeInsets.symmetric(horizontal: _gutter),
-              child: Column(
-                children: [
-                  for (final video in trending.take(4)) ...[
-                    VideoCard(
-                      video: video,
-                      onTap: () => _openPlayer(context, video),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                ],
+    if (trending.isEmpty && !isLoading) {
+      return const SliverToBoxAdapter();
+    }
+    final count = trending.length.clamp(0, 4);
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(_gutter, 0, _gutter, _sectionGap),
+      sliver: SliverList.builder(
+        itemCount: count == 0 ? 2 : count + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: _SectionTitle(
+                title: 'Популярное сейчас',
+                subtitle: 'Видео для практики живой речи',
+                actionLabel: count == 0 ? null : 'Все',
+                onAction:
+                    count == 0 ? null : () => scope.openTab(HomeTab.videos),
               ),
-            ),
+            );
+          }
+          if (count == 0) return const _ListSkeleton();
+          final video = trending[index - 1];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: VideoCard(
+                video: video, onTap: () => _openPlayer(context, video)),
+          );
+        },
+      ),
     );
   }
 }
@@ -1338,15 +1051,12 @@ class _ListSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: _gutter),
-      child: Column(
-        children: [
-          _SkeletonBox(height: 238),
-          SizedBox(height: 12),
-          _SkeletonBox(height: 238),
-        ],
-      ),
+    return const Column(
+      children: [
+        _SkeletonBox(height: 238),
+        SizedBox(height: 12),
+        _SkeletonBox(height: 238),
+      ],
     );
   }
 }
@@ -1371,9 +1081,7 @@ class _SkeletonBox extends StatelessWidget {
           color: cs.outlineVariant.withValues(alpha: 0.45),
         ),
       ),
-    )
-        .animate(onPlay: (controller) => controller.repeat(reverse: true))
-        .fadeIn(duration: 700.ms, begin: 0.42);
+    );
   }
 }
 

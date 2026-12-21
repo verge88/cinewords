@@ -9,9 +9,11 @@ class VideoProvider extends ChangeNotifier {
   List<VideoItem> _featuredVideos = [];
   List<VideoItem> _searchResults = [];
   List<VideoItem> _trendingVideos = [];
+  List<VideoItem> _randomVideos = [];
   List<VideoItem> _favoriteVideos = [];
   final Map<String, List<VideoItem>> _categoryVideos = {};
   bool _isLoading = false;
+  bool _isLoadingRandom = false;
   String? _error;
   String? _nextPageToken;
   Set<String> _favoriteVideoIds = {};
@@ -19,30 +21,47 @@ class VideoProvider extends ChangeNotifier {
   List<VideoItem> get featuredVideos => _featuredVideos;
   List<VideoItem> get searchResults => _searchResults;
   List<VideoItem> get trendingVideos => _trendingVideos;
+  List<VideoItem> get randomVideos => _randomVideos;
   List<VideoItem> get favoriteVideos => _favoriteVideos;
-  bool get isLoading => _isLoading;
+  bool get isLoading => _isLoading || _isLoadingRandom;
   String? get error => _error;
   bool get hasMore => _nextPageToken != null;
   Set<String> get favoriteVideoIds => _favoriteVideoIds;
-  
+
   bool isFavorite(String videoId) => _favoriteVideoIds.contains(videoId);
 
   List<VideoItem> getByCategory(String cat) => _categoryVideos[cat] ?? [];
 
+  // The home screen and the catalog can open before the same request completes.
+  Future<void>? _featuredRequest;
+  Future<void>? _trendingRequest;
+  Future<void>? _randomRequest;
+  Future<void>? _favoritesRequest;
+
+  Future<void> loadFeatured() => _featuredRequest ??=
+      _loadFeatured().whenComplete(() => _featuredRequest = null);
+
+  Future<void> loadTrending() => _trendingRequest ??=
+      _loadTrending().whenComplete(() => _trendingRequest = null);
+
+  Future<void> loadRandomVideos({bool refresh = false}) {
+    if (!refresh && _randomVideos.isNotEmpty) return Future<void>.value();
+    return _randomRequest ??=
+        _loadRandomVideos().whenComplete(() => _randomRequest = null);
+  }
+
+  Future<void> loadFavorites() => _favoritesRequest ??=
+      _loadFavorites().whenComplete(() => _favoritesRequest = null);
+
   /// Load featured videos from Supabase (curated)
-  Future<void> loadFeatured() async {
+  Future<void> _loadFeatured() async {
     _isLoading = true;
     _error = null;
     notifyListeners();
 
+    final favorites = loadFavorites();
     try {
-      // Load favorites IDs first for UI status
-      _favoriteVideoIds = (await SupabaseService.getFavoriteIds()).toSet();
-      
       _featuredVideos = await SupabaseService.getFeaturedVideos();
-
-      // Load full favorites list
-      await loadFavorites();
 
       // If Supabase is empty, fetch trending education videos from YouTube
       if (_featuredVideos.isEmpty) {
@@ -68,12 +87,15 @@ class VideoProvider extends ChangeNotifier {
 
     _isLoading = false;
     notifyListeners();
+    await favorites;
   }
 
-  Future<void> loadFavorites() async {
+  Future<void> _loadFavorites() async {
     try {
-      _favoriteVideoIds = (await SupabaseService.getFavoriteIds()).toSet();
-      _favoriteVideos = await SupabaseService.getFavoriteVideos();
+      final ids = await SupabaseService.getFavoriteIds();
+      final videos = await SupabaseService.getFavoriteVideos(videoIds: ids);
+      _favoriteVideoIds = ids.toSet();
+      _favoriteVideos = videos;
       notifyListeners();
     } catch (e) {
       debugPrint('VideoProvider: Error loading favorites: $e');
@@ -81,7 +103,7 @@ class VideoProvider extends ChangeNotifier {
   }
 
   /// Load trending English learning videos
-  Future<void> loadTrending() async {
+  Future<void> _loadTrending() async {
     try {
       final result = await _ytDataService.searchVideos(
         'learn english conversation',
@@ -92,6 +114,22 @@ class VideoProvider extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       debugPrint('VideoProvider: Error loading trending: $e');
+    }
+  }
+
+  Future<void> _loadRandomVideos() async {
+    _isLoadingRandom = true;
+    _error = null;
+    notifyListeners();
+
+    try {
+      _randomVideos = await _ytDataService.getRandomVideos();
+    } catch (e) {
+      _error = e.toString();
+      debugPrint('VideoProvider: Error loading random videos: $e');
+    } finally {
+      _isLoadingRandom = false;
+      notifyListeners();
     }
   }
 
@@ -159,7 +197,10 @@ class VideoProvider extends ChangeNotifier {
 
       // If it looks like a YouTube ID (11 chars) and was extracted from a URL
       // or looks specifically like an ID, try to fetch it directly
-      if (id.length == 11 && (trimmed.contains('youtube.com') || trimmed.contains('youtu.be') || trimmed == id)) {
+      if (id.length == 11 &&
+          (trimmed.contains('youtube.com') ||
+              trimmed.contains('youtu.be') ||
+              trimmed == id)) {
         final video = await _ytDataService.getVideoDetail(id);
         if (video != null) {
           _searchResults = [video];
@@ -229,7 +270,7 @@ class VideoProvider extends ChangeNotifier {
 
       // Save to Supabase
       final saved = await SupabaseService.addVideo(video);
-      _featuredVideos.insert(0, saved);
+      _featuredVideos = [saved, ..._featuredVideos];
 
       _isLoading = false;
       notifyListeners();
@@ -250,8 +291,8 @@ class VideoProvider extends ChangeNotifier {
 
     try {
       final uri = Uri.tryParse(url);
-      final filename = uri?.pathSegments.isNotEmpty == true 
-          ? uri!.pathSegments.last 
+      final filename = uri?.pathSegments.isNotEmpty == true
+          ? uri!.pathSegments.last
           : 'Custom Video';
 
       final video = VideoItem(
@@ -260,11 +301,11 @@ class VideoProvider extends ChangeNotifier {
         title: filename,
         sourceType: 'direct',
         videoUrl: url,
-        durationSec: 0, 
+        durationSec: 0,
       );
 
       final saved = await SupabaseService.addVideo(video);
-      _featuredVideos.insert(0, saved);
+      _featuredVideos = [saved, ..._featuredVideos];
 
       _isLoading = false;
       notifyListeners();
@@ -287,28 +328,28 @@ class VideoProvider extends ChangeNotifier {
       String embedUrl = urlOrId;
       String id = urlOrId;
       final text = urlOrId.trim();
-      
+
       if (text.contains('vidapi.xyz')) {
-         final uri = Uri.tryParse(text);
-         if (uri != null && uri.pathSegments.isNotEmpty) {
-           id = uri.pathSegments.last;
-         }
+        final uri = Uri.tryParse(text);
+        if (uri != null && uri.pathSegments.isNotEmpty) {
+          id = uri.pathSegments.last;
+        }
       } else if (text.startsWith('tt')) {
-         embedUrl = 'https://vidapi.xyz/embed/movie/$text';
-         id = text;
+        embedUrl = 'https://vidapi.xyz/embed/movie/$text';
+        id = text;
       }
 
       final video = VideoItem(
         id: '', // Supabase handles UUID generation
-        youtubeId: 'vidapi_$id', 
+        youtubeId: 'vidapi_$id',
         title: 'Movie: $id',
         sourceType: 'vidapi',
         videoUrl: embedUrl,
-        durationSec: 0, 
+        durationSec: 0,
       );
 
       final saved = await SupabaseService.addVideo(video);
-      _featuredVideos.insert(0, saved);
+      _featuredVideos = [saved, ..._featuredVideos];
 
       _isLoading = false;
       notifyListeners();
@@ -355,7 +396,7 @@ class VideoProvider extends ChangeNotifier {
 
   Future<void> toggleFavorite(VideoItem video) async {
     VideoItem targetVideo = video;
-    
+
     // If video is from YouTube search/trending, it might not be in our DB yet
     if (targetVideo.id.isEmpty) {
       try {
@@ -364,17 +405,18 @@ class VideoProvider extends ChangeNotifier {
         _updateVideoInLists(targetVideo);
       } catch (e) {
         debugPrint('VideoProvider: Failed to auto-save video for favorite: $e');
-        return; 
+        return;
       }
     }
 
     final isFav = isFavorite(targetVideo.id);
     if (isFav) {
       _favoriteVideoIds.remove(targetVideo.id);
-      _favoriteVideos.removeWhere((v) => v.id == targetVideo.id);
+      _favoriteVideos =
+          _favoriteVideos.where((v) => v.id != targetVideo.id).toList();
     } else {
       _favoriteVideoIds.add(targetVideo.id);
-      _favoriteVideos.insert(0, targetVideo);
+      _favoriteVideos = [targetVideo, ..._favoriteVideos];
     }
     notifyListeners();
 
@@ -384,10 +426,11 @@ class VideoProvider extends ChangeNotifier {
       // Revert on error
       if (isFav) {
         _favoriteVideoIds.add(targetVideo.id);
-        _favoriteVideos.insert(0, targetVideo);
+        _favoriteVideos = [targetVideo, ..._favoriteVideos];
       } else {
         _favoriteVideoIds.remove(targetVideo.id);
-        _favoriteVideos.removeWhere((v) => v.id == targetVideo.id);
+        _favoriteVideos =
+            _favoriteVideos.where((v) => v.id != targetVideo.id).toList();
       }
       notifyListeners();
     }
@@ -400,6 +443,9 @@ class VideoProvider extends ChangeNotifier {
       if (idx != -1) list[idx] = newVideo;
     }
 
+    // Home selects these lists by value. Keep the previous snapshots intact.
+    _featuredVideos = [..._featuredVideos];
+    _trendingVideos = [..._trendingVideos];
     replaceInList(_featuredVideos);
     replaceInList(_trendingVideos);
     replaceInList(_searchResults);

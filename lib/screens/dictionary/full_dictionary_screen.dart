@@ -26,6 +26,7 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
   List<DatamuseWord> _results = [];
   bool _loading = false;
   bool _isFirstLoad = true;
+  int _request = 0;
 
   @override
   void initState() {
@@ -42,6 +43,8 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
   }
 
   Future<void> _runSearch(String q) async {
+    _debounce?.cancel();
+    final request = ++_request;
     final query = q.trim();
     if (query.isEmpty) {
       setState(() {
@@ -52,7 +55,7 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
     }
     setState(() => _loading = true);
     final r = await DatamuseService.search(query: query, mode: _mode, max: 60);
-    if (!mounted) return;
+    if (!mounted || request != _request) return;
     setState(() {
       _results = r;
       _loading = false;
@@ -71,34 +74,14 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
     final tt = Theme.of(context).textTheme;
 
     return Scaffold(
+      appBar: AppBar(title: const Text('Словарь')),
       body: SafeArea(
+          child: Center(
+              child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
         child: Column(
           children: [
-            // ─── Header & search ───
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back_rounded),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                  Expanded(
-                    child: Text('Словарь', style: tt.headlineSmall),
-                  ),
-                  IconButton(
-                    tooltip: 'Очистить',
-                    onPressed: _searchCtrl.text.isEmpty
-                        ? null
-                        : () {
-                            _searchCtrl.clear();
-                            _runSearch('');
-                          },
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: TextField(
@@ -117,7 +100,18 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2)),
                         )
-                      : null,
+                      : ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _searchCtrl,
+                          builder: (_, value, __) => value.text.isEmpty
+                              ? const SizedBox.shrink()
+                              : IconButton(
+                                  tooltip: 'Очистить',
+                                  icon: const Icon(Icons.close_rounded),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    _runSearch('');
+                                    _focus.requestFocus();
+                                  })),
                 ),
                 onChanged: _onChanged,
                 onSubmitted: _runSearch,
@@ -126,15 +120,22 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
 
             // ─── Mode chips ───
             SizedBox(
-              height: 52,
+              height: 64,
               child: ListView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 children: [
                   for (final m in DatamuseMode.values)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
+                        showCheckmark: false,
+                        selectedColor: cs.primary,
+                        labelStyle: tt.labelLarge?.copyWith(
+                            color: _mode == m
+                                ? cs.onPrimary
+                                : cs.onSurfaceVariant),
                         label: Text(_labelForMode(m)),
                         selected: _mode == m,
                         onSelected: (_) => _setMode(m),
@@ -152,7 +153,7 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
             ),
           ],
         ),
-      ),
+      ))),
     );
   }
 
@@ -200,24 +201,32 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
     }
     if (_results.isEmpty && !_loading) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.search_rounded, size: 64, color: cs.onSurfaceVariant),
-            const SizedBox(height: 12),
-            Text(_searchCtrl.text.isEmpty
-                ? 'Начните вводить слово для поиска'
-                : 'Ничего не найдено'),
-            const SizedBox(height: 4),
-            Text(
-              'Datamuse · Wiktionary — бесплатно, без ключа',
-              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-            ),
-          ],
-        ),
+        child: SingleChildScrollView(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.menu_book_rounded,
+                    size: 42, color: cs.onSurfaceVariant),
+                const SizedBox(height: 12),
+                Text(_searchCtrl.text.isEmpty
+                    ? 'Начните вводить слово для поиска'
+                    : 'Ничего не найдено'),
+                const SizedBox(height: 4),
+                Text(
+                  _searchCtrl.text.isEmpty
+                      ? 'Например, journey или bright'
+                      : 'Попробуйте другой запрос или режим поиска',
+                  textAlign: TextAlign.center,
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            )),
       );
     }
-    return ListView.builder(
+    return ListView.separated(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      separatorBuilder: (_, __) => const Divider(indent: 20, endIndent: 20),
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: _results.length,
       itemBuilder: (ctx, i) {
@@ -226,7 +235,7 @@ class _FullDictionaryScreenState extends State<FullDictionaryScreen> {
           word: w,
           onTap: () => _openDetails(w),
           onSpeak: () => TtsService.speak(w.word),
-        ).animate(delay: (i * 16).ms).fadeIn().slideX(begin: 0.02);
+        ).animate(delay: (i.clamp(0, 6) * 16).ms).fadeIn().slideX(begin: 0.02);
       },
     );
   }
@@ -267,9 +276,8 @@ class _WordTile extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    final firstDef = word.definitions.isNotEmpty
-        ? word.definitions.first
-        : null;
+    final firstDef =
+        word.definitions.isNotEmpty ? word.definitions.first : null;
     final pos = word.partsOfSpeech.isNotEmpty
         ? word.partsOfSpeech.join(' · ')
         : (firstDef?.pos ?? '');
@@ -293,8 +301,8 @@ class _WordTile extends StatelessWidget {
                       Flexible(
                         child: Text(
                           word.word,
-                          style: tt.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w700),
+                          style: tt.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -314,7 +322,8 @@ class _WordTile extends StatelessWidget {
                       firstDef.text,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                      style:
+                          tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
                   if (freq != null) ...[
@@ -596,8 +605,8 @@ class _WordDetailsSheetState extends State<_WordDetailsSheet> {
                         Expanded(
                           child: RichText(
                             text: TextSpan(
-                              style: tt.bodyMedium?.copyWith(
-                                  color: cs.onSurface, height: 1.4),
+                              style: tt.bodyMedium
+                                  ?.copyWith(color: cs.onSurface, height: 1.4),
                               children: [
                                 if (d.pos.isNotEmpty)
                                   TextSpan(
@@ -620,24 +629,21 @@ class _WordDetailsSheetState extends State<_WordDetailsSheet> {
             if (_wikDefs.any((d) => d.examples.isNotEmpty)) ...[
               const SizedBox(height: 12),
               _SectionTitle('Примеры'),
-              ..._wikDefs
-                  .expand((d) => d.examples)
-                  .take(4)
-                  .map((ex) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text('"$ex"',
-                              style: tt.bodyMedium?.copyWith(
-                                  fontStyle: FontStyle.italic,
-                                  color: cs.onSurfaceVariant)),
-                        ),
-                      )),
+              ..._wikDefs.expand((d) => d.examples).take(4).map((ex) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text('"$ex"',
+                          style: tt.bodyMedium?.copyWith(
+                              fontStyle: FontStyle.italic,
+                              color: cs.onSurfaceVariant)),
+                    ),
+                  )),
             ],
 
             // Synonyms
@@ -659,8 +665,7 @@ class _WordDetailsSheetState extends State<_WordDetailsSheet> {
                               context: context,
                               isScrollControlled: true,
                               useSafeArea: true,
-                              builder: (_) =>
-                                  _WordDetailsSheet(word: s),
+                              builder: (_) => _WordDetailsSheet(word: s),
                             );
                           },
                         ))
@@ -685,8 +690,7 @@ class _WordDetailsSheetState extends State<_WordDetailsSheet> {
                               context: context,
                               isScrollControlled: true,
                               useSafeArea: true,
-                              builder: (_) =>
-                                  _WordDetailsSheet(word: s),
+                              builder: (_) => _WordDetailsSheet(word: s),
                             );
                           },
                         ))
@@ -754,9 +758,8 @@ class _RelatedChip extends StatelessWidget {
           child: Text(
             text,
             style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: color != null
-                    ? cs.onErrorContainer
-                    : cs.onPrimaryContainer,
+                color:
+                    color != null ? cs.onErrorContainer : cs.onPrimaryContainer,
                 fontWeight: FontWeight.w600),
           ),
         ),

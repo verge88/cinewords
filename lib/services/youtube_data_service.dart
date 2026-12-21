@@ -1,6 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
+
 import 'package:cinewords/services/youtube_config.dart';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/video_item.dart';
 
@@ -11,12 +12,12 @@ class YouTubeDataService {
 
   /// Search YouTube for videos
   Future<YouTubeSearchResult> searchVideos(
-      String query, {
-        int maxResults = YouTubeConfig.defaultMaxResults,
-        String? pageToken,
-        String? categoryId,
-        String order = 'relevance', // relevance, date, viewCount, rating
-      }) async {
+    String query, {
+    int maxResults = YouTubeConfig.defaultMaxResults,
+    String? pageToken,
+    String? categoryId,
+    String order = 'relevance', // relevance, date, viewCount, rating
+  }) async {
     final params = {
       'part': 'snippet',
       'q': query,
@@ -42,8 +43,9 @@ class YouTubeDataService {
     }
 
     final json = jsonDecode(response.body);
-    final videoIds =
-    (json['items'] as List).map((e) => e['id']['videoId'] as String).toList();
+    final videoIds = (json['items'] as List)
+        .map((e) => e['id']['videoId'] as String)
+        .toList();
 
     // Get full details (duration, stats) for found videos
     final videos = await getVideoDetails(videoIds);
@@ -58,10 +60,10 @@ class YouTubeDataService {
 
   /// Search specifically for English learning content
   Future<YouTubeSearchResult> searchLearningContent(
-      String topic, {
-        String? pageToken,
-        String difficulty = 'intermediate',
-      }) async {
+    String topic, {
+    String? pageToken,
+    String difficulty = 'intermediate',
+  }) async {
     final queryMap = {
       'beginner': '$topic english for beginners easy',
       'elementary': '$topic english elementary level',
@@ -114,10 +116,10 @@ class YouTubeDataService {
 
   /// Get videos from a specific channel
   Future<YouTubeSearchResult> getChannelVideos(
-      String channelId, {
-        int maxResults = 20,
-        String? pageToken,
-      }) async {
+    String channelId, {
+    int maxResults = 20,
+    String? pageToken,
+  }) async {
     final params = {
       'part': 'snippet',
       'channelId': channelId,
@@ -139,8 +141,9 @@ class YouTubeDataService {
     }
 
     final json = jsonDecode(response.body);
-    final videoIds =
-    (json['items'] as List).map((e) => e['id']['videoId'] as String).toList();
+    final videoIds = (json['items'] as List)
+        .map((e) => e['id']['videoId'] as String)
+        .toList();
 
     final videos = await getVideoDetails(videoIds);
 
@@ -156,14 +159,14 @@ class YouTubeDataService {
   /// Get popular/trending videos (for home feed)
   Future<List<VideoItem>> getPopularVideos({
     String regionCode = 'US',
-    String videoCategoryId = '27', // 27 = Education
+    String? videoCategoryId = '27', // 27 = Education
     int maxResults = 10,
   }) async {
     final params = {
       'part': 'snippet,contentDetails,statistics',
       'chart': 'mostPopular',
       'regionCode': regionCode,
-      'videoCategoryId': videoCategoryId,
+      if (videoCategoryId != null) 'videoCategoryId': videoCategoryId,
       'maxResults': maxResults.toString(),
       'key': YouTubeConfig.apiKey,
     };
@@ -179,6 +182,32 @@ class YouTubeDataService {
 
     final json = jsonDecode(response.body);
     return (json['items'] as List).map((e) => _parseVideoItem(e)).toList();
+  }
+
+  /// Randomizes both the regional chart and the order of its video results.
+  Future<List<VideoItem>> getRandomVideos({
+    int maxResults = 50,
+    Random? random,
+  }) async {
+    const regions = [
+      'US',
+      'GB',
+      'CA',
+      'AU',
+      'IN',
+      'DE',
+      'FR',
+      'JP',
+      'BR',
+      'MX',
+    ];
+    final rng = random ?? Random();
+    final videos = await getPopularVideos(
+      regionCode: regions[rng.nextInt(regions.length)],
+      videoCategoryId: null,
+      maxResults: maxResults.clamp(1, 50).toInt(),
+    );
+    return videos..shuffle(rng);
   }
 
   // ──────────────── CURATED CHANNELS ────────────────
@@ -204,7 +233,8 @@ class YouTubeDataService {
 
     return VideoItem(
       id: '', // Will be set when saved to Supabase
-      youtubeId: item['id'] is String ? item['id'] : (item['id']?['videoId'] ?? ''),
+      youtubeId:
+          item['id'] is String ? item['id'] : (item['id']?['videoId'] ?? ''),
       title: snippet['title'] ?? '',
       description: snippet['description'] ?? '',
       thumbnailUrl: thumbnails['high']?['url'] ??
@@ -241,13 +271,19 @@ class YouTubeDataService {
     final desc = (snippet['description'] ?? '').toString().toLowerCase();
     final combined = '$title $desc';
 
-    if (combined.contains('beginner') || combined.contains('a1') || combined.contains('easy english')) {
+    if (combined.contains('beginner') ||
+        combined.contains('a1') ||
+        combined.contains('easy english')) {
       return 'beginner';
     }
-    if (combined.contains('elementary') || combined.contains('a2') || combined.contains('basic')) {
+    if (combined.contains('elementary') ||
+        combined.contains('a2') ||
+        combined.contains('basic')) {
       return 'elementary';
     }
-    if (combined.contains('advanced') || combined.contains('c1') || combined.contains('native')) {
+    if (combined.contains('advanced') ||
+        combined.contains('c1') ||
+        combined.contains('native')) {
       return 'advanced';
     }
     if (combined.contains('upper') || combined.contains('b2')) {
@@ -259,22 +295,31 @@ class YouTubeDataService {
   /// Categorize based on content
   String _categorize(Map<String, dynamic> snippet) {
     final title = (snippet['title'] ?? '').toString().toLowerCase();
-    final channelTitle = (snippet['channelTitle'] ?? '').toString().toLowerCase();
+    final channelTitle =
+        (snippet['channelTitle'] ?? '').toString().toLowerCase();
     final combined = '$title $channelTitle';
 
     if (combined.contains('ted')) return 'ted_talks';
     if (combined.contains('news') || combined.contains('bbc')) return 'news';
     if (combined.contains('interview')) return 'interviews';
-    if (combined.contains('movie') || combined.contains('film') || combined.contains('scene')) {
+    if (combined.contains('movie') ||
+        combined.contains('film') ||
+        combined.contains('scene')) {
       return 'movies';
     }
-    if (combined.contains('series') || combined.contains('episode') || combined.contains('sitcom')) {
+    if (combined.contains('series') ||
+        combined.contains('episode') ||
+        combined.contains('sitcom')) {
       return 'series';
     }
-    if (combined.contains('song') || combined.contains('music') || combined.contains('lyric')) {
+    if (combined.contains('song') ||
+        combined.contains('music') ||
+        combined.contains('lyric')) {
       return 'music';
     }
-    if (combined.contains('cartoon') || combined.contains('animation') || combined.contains('disney')) {
+    if (combined.contains('cartoon') ||
+        combined.contains('animation') ||
+        combined.contains('disney')) {
       return 'cartoons';
     }
     return 'general';

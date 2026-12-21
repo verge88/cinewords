@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -57,10 +58,9 @@ class _TenseTransformationScreenState extends State<TenseTransformationScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Трансформация времён'),
-      ),
+    return PracticePage(
+      icon: Icons.schedule_rounded,
+      title: const Text('Трансформация времён'),
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -70,12 +70,13 @@ class _TenseTransformationScreenState extends State<TenseTransformationScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _TensePill(label: _item.from, color: cs.secondary),
+                Flexible(
+                    child: _TensePill(label: _item.from, color: cs.secondary)),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 8),
                   child: Icon(Icons.arrow_forward_rounded),
                 ),
-                _TensePill(label: _item.to, color: cs.primary),
+                Flexible(child: _TensePill(label: _item.to, color: cs.primary)),
               ],
             ),
             const SizedBox(height: 20),
@@ -102,13 +103,13 @@ class _TenseTransformationScreenState extends State<TenseTransformationScreen> {
                 hintText: 'Перепишите в ${_item.to}',
                 fillColor: _checked
                     ? (_correct
-                        ? Colors.green.withOpacity(0.08)
+                        ? cs.primary.withOpacity(0.08)
                         : cs.error.withOpacity(0.08))
                     : null,
                 filled: _checked,
                 suffixIcon: _checked
                     ? Icon(_correct ? Icons.check_circle : Icons.error,
-                        color: _correct ? Colors.green : cs.error)
+                        color: _correct ? cs.primary : cs.error)
                     : null,
               ),
               onSubmitted: (_) => _check(),
@@ -152,7 +153,6 @@ class _TenseTransformationScreenState extends State<TenseTransformationScreen> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  flex: 2,
                   child: _checked
                       ? FilledButton.icon(
                           onPressed: _next,
@@ -187,16 +187,15 @@ class _TensePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: color.withOpacity(0.18),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Text(label,
+          textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.5)),
+              color: color, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
     );
   }
 }

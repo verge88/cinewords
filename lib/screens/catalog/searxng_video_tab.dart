@@ -1,14 +1,15 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
+import '../../widgets/catalog_thumbnail.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/searx_video.dart';
-import '../../services/ddgs_service.dart';
+import '../../services/open_video_service.dart';
+import '../../models/video_item.dart';
 import '../player/player_screen.dart';
 import 'searx_web_player_screen.dart';
 
-/// Вкладка «Видео» на странице фильмов: метапоиск через SearXNG API.
+/// Поиск видео по открытым каталогам и выбранному источнику.
 class SearxngVideoTab extends StatefulWidget {
   const SearxngVideoTab({super.key});
 
@@ -17,10 +18,13 @@ class SearxngVideoTab extends StatefulWidget {
 }
 
 class _SearxngVideoTabState extends State<SearxngVideoTab> {
-  static const String _defaultQuery = 'english movie trailer';
+  static const String _defaultQuery = 'trailer';
 
   static const List<(String, String)> _topics = [
-    ('english movie trailer', 'Трейлеры'),
+    (_defaultQuery, 'Трейлеры'),
+    ('space', 'Космос'),
+    ('nature', 'Природа'),
+    ('animation', 'Анимация'),
     ('full movie english subtitles', 'Полные фильмы'),
     ('ted talk', 'TED'),
     ('learn english lesson', 'Уроки английского'),
@@ -29,7 +33,8 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
     ('interview english', 'Интервью'),
   ];
 
-  final DdgsService  _searxng = DdgsService();
+  OpenVideoService? _session;
+  VideoSource? _source;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
@@ -57,7 +62,7 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _searchController.dispose();
-    _searxng.dispose();
+    _session?.dispose();
     super.dispose();
   }
 
@@ -68,7 +73,14 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
   }
 
   Future<void> _search(String query) async {
+    if (!mounted) return;
+    _session?.dispose();
+    final service = OpenVideoService(source: _source);
+    _session = service;
     setState(() {
+      _isLoadingMore = false;
+      _hasMore = false;
+      _videos.clear();
       _query = query;
       _page = 1;
       _isLoading = true;
@@ -76,8 +88,14 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
     });
 
     try {
-      final page = await _searxng.searchVideos(query);
-      if (!mounted) return;
+      final page = await service.searchVideos(query, onFirst: (items) {
+        if (!mounted || service != _session) return;
+        setState(() {
+          _videos.addAll(items);
+          _isLoading = false;
+        });
+      });
+      if (!mounted || service != _session) return;
       setState(() {
         _videos
           ..clear()
@@ -86,7 +104,7 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
         _isLoading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || service != _session) return;
       setState(() {
         _isLoading = false;
         _error = error.toString().replaceAll('Exception: ', '');
@@ -95,22 +113,25 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
   }
 
   Future<void> _loadMore() async {
+    final service = _session;
+    if (service == null || _isLoadingMore || !_hasMore) return;
     setState(() => _isLoadingMore = true);
 
     try {
-      final next = await _searxng.searchVideos(_query, page: _page + 1);
-      if (!mounted) return;
+      final next = await service.searchVideos(_query, page: _page + 1);
+      if (!mounted || service != _session) return;
 
-      final seen = _videos.map((v) => v.url).toSet();
+      final seen = _videos.map((v) => v.youtubeId ?? v.url).toSet();
 
       setState(() {
-        _videos.addAll(next.videos.where((v) => seen.add(v.url)));
+        _videos
+            .addAll(next.videos.where((v) => seen.add(v.youtubeId ?? v.url)));
         _page = next.page;
         _hasMore = next.hasMore;
         _isLoadingMore = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || service != _session) return;
       // Ошибку доподгрузки не показываем на весь экран — просто
       // прекращаем пагинацию.
       debugPrint('[SearXNG] loadMore: $error');
@@ -134,15 +155,25 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
   }
 
   void _open(SearxVideo video) {
-    final route = video.isYoutube
-        ? MaterialPageRoute<void>(
-            builder: (_) => PlayerScreen(video: video.toVideoItem()),
-          )
-        : MaterialPageRoute<void>(
-            builder: (_) => SearxWebPlayerScreen(video: video),
-          );
-
-    Navigator.push(context, route);
+    _debounce?.cancel();
+    final stream = _session!.resolve(video).timeout(const Duration(seconds: 9));
+    Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => FutureBuilder<VideoItem?>(
+            future: stream,
+            builder: (_, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return Scaffold(
+                    appBar: AppBar(title: Text(video.title)),
+                    body: const Center(child: CircularProgressIndicator()));
+              }
+              return snapshot.hasData
+                  ? PlayerScreen(video: snapshot.data!)
+                  : SearxWebPlayerScreen(video: video);
+            },
+          ),
+        ));
   }
 
   @override
@@ -150,11 +181,32 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
           child: SearchBar(
             controller: _searchController,
-            hintText: 'Поиск видео через SearXNG...',
-            leading: const Icon(Icons.search),
+            hintText: 'Поиск видео в интернете',
+            leading: PopupMenuButton<String>(
+              tooltip: _source?.label ?? 'Источник видео',
+              icon: Icon(
+                  _source == null ? Icons.travel_explore : Icons.filter_alt),
+              initialValue: _source?.name ?? 'all',
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'all', child: Text('Все источники')),
+                for (final source in VideoSource.values)
+                  PopupMenuItem(value: source.name, child: Text(source.label)),
+              ],
+              onSelected: (name) {
+                _source =
+                    name == 'all' ? null : VideoSource.values.byName(name);
+                if (_debounce?.isActive == true) {
+                  _debounce!.cancel();
+                  final typed = _searchController.text.trim();
+                  _search(typed.isEmpty ? _defaultQuery : typed);
+                } else {
+                  _search(_query);
+                }
+              },
+            ),
             onChanged: _onSearchChanged,
             onSubmitted: (value) {
               _debounce?.cancel();
@@ -175,7 +227,7 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
           ),
         ),
         SizedBox(
-          height: 48,
+          height: 54,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -184,11 +236,12 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
             itemBuilder: (context, index) {
               final (query, label) = _topics[index];
               return ChoiceChip(
+                showCheckmark: false,
                 label: Text(label),
                 selected: _query == query,
                 onSelected: (_) {
                   _debounce?.cancel();
-                  _searchController.text = label;
+                  _searchController.text = query;
                   _search(query);
                 },
               );
@@ -212,7 +265,9 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cloud_off_rounded, size: 48, color: Colors.grey),
+              Icon(Icons.cloud_off_rounded,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
               const SizedBox(height: 12),
               Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 16),
@@ -236,18 +291,23 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
       child: ListView.builder(
         controller: _scrollController,
         padding: const EdgeInsets.only(bottom: 24),
-        itemCount: _videos.length + (_isLoadingMore ? 1 : 0),
+        itemCount: _videos.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index >= _videos.length) {
+            if (!_isLoadingMore) {
+              return TextButton(
+                  onPressed: _loadMore, child: const Text('Показать ещё'));
+            }
             return const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Center(child: CircularProgressIndicator()),
             );
           }
 
+          final video = _videos[index];
           return _SearxVideoTile(
-            video: _videos[index],
-            onTap: () => _open(_videos[index]),
+            video: video,
+            onTap: () => _open(video),
           );
         },
       ),
@@ -265,6 +325,8 @@ class _SearxVideoTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
 
+    final cs = Theme.of(context).colorScheme;
+    final width = (MediaQuery.sizeOf(context).width * .4).clamp(108.0, 186.0);
     final meta = [
       if (video.author != null && video.author!.isNotEmpty) video.author!,
       if (video.engine != null && video.engine!.isNotEmpty) video.engine!,
@@ -286,24 +348,23 @@ class _SearxVideoTile extends StatelessWidget {
               child: Stack(
                 children: [
                   SizedBox(
-                    width: 168,
-                    height: 94,
+                    width: width,
+                    height: width * 9 / 16,
                     child: video.thumbnailUrl != null
-                        ? CachedNetworkImage(
-                            imageUrl: video.thumbnailUrl!,
-                            fit: BoxFit.cover,
-                            placeholder: (_, __) =>
-                                Container(color: Colors.grey.shade900),
-                            errorWidget: (_, __, ___) => Container(
-                              color: Colors.grey.shade900,
-                              child: const Icon(Icons.movie_outlined,
-                                  color: Colors.grey),
+                        ? CatalogThumbnail(
+                            url: video.thumbnailUrl!,
+                            placeholder:
+                                Container(color: cs.surfaceContainerHigh),
+                            error: Container(
+                              color: cs.surfaceContainerHigh,
+                              child: Icon(Icons.movie_outlined,
+                                  color: cs.onSurfaceVariant),
                             ),
                           )
                         : Container(
-                            color: Colors.grey.shade900,
-                            child: const Icon(Icons.movie_outlined,
-                                color: Colors.grey),
+                            color: cs.surfaceContainerHigh,
+                            child: Icon(Icons.movie_outlined,
+                                color: cs.onSurfaceVariant),
                           ),
                   ),
                   if (video.formattedLength.isNotEmpty)
@@ -314,7 +375,7 @@ class _SearxVideoTile extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.75),
+                          color: Colors.black.withValues(alpha: 0.75),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -347,7 +408,7 @@ class _SearxVideoTile extends StatelessWidget {
                       meta,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: tt.bodySmall?.copyWith(color: Colors.grey),
+                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
                   if (video.isYoutube) ...[

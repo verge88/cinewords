@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -98,17 +99,16 @@ class _DefinitionToWordScreenState extends State<DefinitionToWordScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Определение → слово'),
-        actions: [
-          IconButton(
-            tooltip: 'Следующее',
-            onPressed: _loading ? null : _next,
-            icon: const Icon(Icons.skip_next_rounded),
-          ),
-        ],
-      ),
+    return PracticePage(
+      icon: Icons.menu_book_rounded,
+      title: const Text('Определение → слово'),
+      actions: [
+        IconButton(
+          tooltip: 'Следующее',
+          onPressed: _loading ? null : _next,
+          icon: const Icon(Icons.skip_next_rounded),
+        ),
+      ],
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -134,7 +134,8 @@ class _DefinitionToWordScreenState extends State<DefinitionToWordScreen> {
                 textAlign: TextAlign.center,
                 style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 16),
-            FilledButton(onPressed: _next, child: const Text('Попробовать ещё')),
+            FilledButton(
+                onPressed: _next, child: const Text('Попробовать ещё')),
           ],
         ),
       );
@@ -144,8 +145,7 @@ class _DefinitionToWordScreenState extends State<DefinitionToWordScreen> {
     }
 
     final word = _card!.word;
-    final masked =
-        WiktionaryService.maskWord(_def!.definition, word);
+    final masked = WiktionaryService.maskWord(_def!.definition, word);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -162,8 +162,8 @@ class _DefinitionToWordScreenState extends State<DefinitionToWordScreen> {
             children: [
               if (_def!.partOfSpeech.isNotEmpty)
                 Text(_def!.partOfSpeech,
-                    style: tt.labelSmall?.copyWith(
-                        color: cs.primary, letterSpacing: 1.2)),
+                    style: tt.labelSmall
+                        ?.copyWith(color: cs.primary, letterSpacing: 1.2)),
               const SizedBox(height: 8),
               Text(masked, style: tt.titleMedium),
               if (_def!.examples.isNotEmpty) ...[
@@ -198,11 +198,11 @@ class _DefinitionToWordScreenState extends State<DefinitionToWordScreen> {
             hintText: 'Ваш ответ',
             suffixIcon: _checked
                 ? Icon(_correct ? Icons.check_circle : Icons.error_outline,
-                    color: _correct ? Colors.green : cs.error)
+                    color: _correct ? cs.primary : cs.error)
                 : null,
             fillColor: _checked
                 ? (_correct
-                    ? Colors.green.withOpacity(0.08)
+                    ? cs.primary.withOpacity(0.08)
                     : cs.error.withOpacity(0.08))
                 : null,
             filled: _checked,
@@ -212,8 +212,8 @@ class _DefinitionToWordScreenState extends State<DefinitionToWordScreen> {
         if (_checked && !_correct) ...[
           const SizedBox(height: 8),
           Text('Правильно: ${_card!.word}',
-              style: tt.bodyMedium?.copyWith(
-                  color: Colors.green, fontWeight: FontWeight.w700)),
+              style: tt.bodyMedium
+                  ?.copyWith(color: cs.primary, fontWeight: FontWeight.w700)),
         ],
         const Spacer(),
         if (!_checked)

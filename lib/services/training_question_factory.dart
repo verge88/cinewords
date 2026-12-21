@@ -14,24 +14,30 @@ class TrainingQuestionFactory {
     required List<WordCard> words,
     required List<TrainingQuestion> mistakes,
   }) {
+    if (mode == TrainingMode.grammar) {
+      return (_grammar()..shuffle(_random)).take(count).toList();
+    }
     final personal = words
         .where((w) =>
             w.word.trim().isNotEmpty &&
             (w.translation?.trim().isNotEmpty ?? false))
         .toList()
       ..shuffle(_random);
-    // Refresh saved word exercises against current vocabulary. Deleted words
-    // disappear and previously due cards must not be reviewed early again.
-    final byId = {for (final word in personal) word.id: word};
+    // Only daily and mistake sessions use saved exercises. Refresh them
+    // against current vocabulary so deleted words disappear.
     final refreshedMistakes = <TrainingQuestion>[];
-    for (final question in mistakes) {
-      if (!question.id.startsWith('word:')) {
-        refreshedMistakes.add(question);
-        continue;
-      }
-      final word = byId[question.id.split(':')[1]];
-      if (word != null) {
-        refreshedMistakes.add(_word(word, question.kind, personal));
+    if ((mode == TrainingMode.daily || mode == TrainingMode.mistakes) &&
+        mistakes.isNotEmpty) {
+      final byId = {for (final word in personal) word.id: word};
+      for (final question in mistakes) {
+        if (!question.id.startsWith('word:')) {
+          refreshedMistakes.add(question);
+          continue;
+        }
+        final word = byId[question.id.split(':')[1]];
+        if (word != null) {
+          refreshedMistakes.add(_word(word, question.kind, personal));
+        }
       }
     }
     if (mode == TrainingMode.mistakes) {
@@ -55,9 +61,8 @@ class TrainingQuestionFactory {
           .map((w) => _word(w, TrainingKind.flashcard, personal))
           .toList();
     }
-    final grammar = _grammar()..shuffle(_random);
     final listening = _listening()..shuffle(_random);
-    if (mode == TrainingMode.grammar) return grammar.take(count).toList();
+
     if (mode == TrainingMode.listening) {
       return [
         ...personal
@@ -68,6 +73,7 @@ class TrainingQuestionFactory {
         ..shuffle(_random);
     }
 
+    final grammar = _grammar()..shuffle(_random);
     // Reserve room for context and listening, even with a large vocabulary.
     final result = <TrainingQuestion>[];
     final recentMistakes = List<TrainingQuestion>.of(refreshedMistakes)
@@ -94,18 +100,22 @@ class TrainingQuestionFactory {
   TrainingQuestion _word(
       WordCard word, TrainingKind kind, List<WordCard> pool) {
     final translation = word.translation!.trim();
-    final translations = pool
-        .map((w) => w.translation!.trim())
-        .where((t) => normalizeAnswer(t) != normalizeAnswer(translation))
-        .toList()
-      ..shuffle(_random);
-    final options = {
-      for (final text in translations) normalizeAnswer(text): text,
-    }.values.toList();
-    if (kind == TrainingKind.choice && options.length < 2) {
-      kind = TrainingKind.typing;
+    List<String> choices = const [];
+    if (kind == TrainingKind.choice) {
+      final answer = normalizeAnswer(translation);
+      final translations = pool.map((w) => w.translation!.trim()).toList()
+        ..shuffle(_random);
+      final options = <String, String>{};
+      for (final text in translations) {
+        final key = normalizeAnswer(text);
+        if (key != answer) options[key] = text;
+      }
+      if (options.length < 2) {
+        kind = TrainingKind.typing;
+      } else {
+        choices = [...options.values.take(3), translation]..shuffle(_random);
+      }
     }
-    final choices = [...options.take(3), translation]..shuffle(_random);
     return TrainingQuestion(
       id: 'word:${word.id}:${kind.name}',
       kind: kind,
@@ -113,7 +123,7 @@ class TrainingQuestionFactory {
       answer: kind == TrainingKind.choice || kind == TrainingKind.flashcard
           ? translation
           : word.word,
-      options: kind == TrainingKind.choice ? choices : const [],
+      options: choices,
       context: word.contextSentence ?? '',
       explanation: '${word.word} — $translation',
       reviewWordId: word.isDueForReview ? word.id : null,

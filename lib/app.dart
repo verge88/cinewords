@@ -14,6 +14,8 @@ import 'screens/home/home_screen.dart';
 class CineWordsApp extends StatelessWidget {
   const CineWordsApp({super.key});
 
+  static final _monochrome = AppTheme.monochromeTheme();
+
   @override
   Widget build(BuildContext context) {
     final themeProvider = context.watch<ThemeProvider>();
@@ -33,17 +35,18 @@ class CineWordsApp extends StatelessWidget {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          theme: themeProvider.isMonochrome 
-              ? AppTheme.monochromeTheme() 
+          theme: themeProvider.isMonochrome
+              ? _monochrome
               : AppTheme.lightTheme(dynamicScheme: lightDynamic),
-          darkTheme: themeProvider.isMonochrome 
-              ? AppTheme.monochromeTheme() 
+          darkTheme: themeProvider.isMonochrome
+              ? _monochrome
               : AppTheme.darkTheme(dynamicScheme: darkDynamic),
           themeMode: themeProvider.flutterThemeMode,
-          home: Consumer<AuthProvider>(
-            builder: (context, auth, _) {
-              if (auth.isLoading) return const SplashScreen();
-              if (auth.isAuthenticated) return const HomeScreen();
+          home: Selector<AuthProvider, (bool, bool)>(
+            selector: (_, auth) => (auth.isLoading, auth.isAuthenticated),
+            builder: (context, state, _) {
+              if (state.$1) return const SplashScreen();
+              if (state.$2) return const HomeScreen();
               return const LoginScreen();
             },
           ),

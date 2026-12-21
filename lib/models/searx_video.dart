@@ -11,6 +11,9 @@ import 'video_item.dart';
 class SearxVideo extends Equatable {
   final String title;
   final String url;
+  final String? directUrl;
+  final String? archiveId;
+  final String? nasaId;
 
   /// URL для встраивания в `<iframe>`. Есть не у всех движков.
   final String? iframeSrc;
@@ -28,6 +31,9 @@ class SearxVideo extends Equatable {
   const SearxVideo({
     required this.title,
     required this.url,
+    this.directUrl,
+    this.archiveId,
+    this.nasaId,
     this.iframeSrc,
     this.thumbnailUrl,
     this.author,
@@ -160,9 +166,8 @@ class SearxVideo extends Equatable {
 
   /// Встраиваемый URL для WebView: сначала `iframe_src` от движка,
   /// иначе просто страница результата.
-  String get playableUrl => (iframeSrc != null && iframeSrc!.isNotEmpty)
-      ? iframeSrc!
-      : url;
+  String get playableUrl =>
+      (iframeSrc != null && iframeSrc!.isNotEmpty) ? iframeSrc! : url;
 
   String get formattedLength {
     final d = length;
@@ -185,8 +190,12 @@ class SearxVideo extends Equatable {
       id: 'searx_${url.hashCode.abs()}',
       youtubeId: id ?? '',
       title: title,
-      sourceType: id != null ? 'youtube' : 'iframe',
-      videoUrl: id != null ? null : playableUrl,
+      sourceType: id != null
+          ? 'youtube'
+          : directUrl != null
+              ? 'direct'
+              : 'iframe',
+      videoUrl: id != null ? null : directUrl ?? playableUrl,
       description: content,
       thumbnailUrl: thumbnailUrl,
       channelName: author ?? engine,

@@ -79,6 +79,18 @@ void main() {
     for (final source in MovieEmbedSource.values) {
       final uri = source.movieUri(series,
           episode: const EpisodeSelection(season: 2, episode: 7))!;
+      if (source == MovieEmbedSource.superEmbed) {
+        expect(
+            uri.queryParameters, {'video_id': 'tt12345', 's': '2', 'e': '7'});
+        expect(
+            source.movieUri(movie)!.queryParameters, {'video_id': 'tt12345'});
+        continue;
+      }
+      if (source == MovieEmbedSource.vidLink) {
+        expect(uri.path, '/tv/123/2/7');
+        expect(source.movieUri(movie)!.path, '/movie/123');
+        continue;
+      }
       expect(uri.path,
           '${source == MovieEmbedSource.vidSpark ? '' : '/embed'}/tv/tt12345/2/7');
       expect(uri.host, source.host);
@@ -172,16 +184,27 @@ void main() {
             }),
             200);
       }
-      expect(request.url.queryParameters['isSeries'], 'true');
+      expect(request.url.queryParameters['type'], isNull);
+      expect(request.url.queryParameters['isSeries'], isNull);
       expect(request.url.queryParametersAll['selectFields'],
-          containsAll(['type', 'isSeries']));
+          containsAll(['type', 'isSeries', 'genres']));
       return http.Response(
           jsonEncode({
             'docs': [
               {
                 'id': 1,
                 'isSeries': true,
+                'type': 'tv-series',
+                'name': 'Series',
                 'externalId': {'imdb': 'tt123'},
+                'poster': {'url': 'poster'}
+              },
+              {
+                'id': 2,
+                'isSeries': false,
+                'type': 'movie',
+                'name': 'Movie',
+                'externalId': {'imdb': 'tt456'},
                 'poster': {'url': 'poster'}
               },
             ]
@@ -189,10 +212,44 @@ void main() {
           200);
     });
     final service = KinopoiskService(client: client);
-    expect((await service.getTrendingMovies(series: true)).single.isSeries,
-        isTrue);
+    final trending = await service.getTrendingMovies();
+    expect(trending.map((movie) => movie.title), ['Series', 'Movie']);
+    expect(trending.first.isSeries, isTrue);
+    expect(
+        (await service.searchMovies('test')).map((movie) => movie.id), [1, 2]);
     expect((await service.searchMovies('test', series: true)).single.id, 1);
     expect((await service.searchMovies('test', series: false)).single.id, 2);
+    client.close();
+  });
+
+  test('movie catalog requests subsequent pages until the last page', () async {
+    final client = MockClient((request) async {
+      final page = int.parse(request.url.queryParameters['page']!);
+      expect(request.url.path, '/v1.4/movie');
+      return http.Response(
+        jsonEncode({
+          'pages': 2,
+          'docs': [
+            {
+              'id': page,
+              'name': 'Movie $page',
+              'poster': {'url': 'poster'},
+              'externalId': {'imdb': 'tt${page}2345'}
+            }
+          ],
+        }),
+        200,
+      );
+    });
+    final service = KinopoiskService(client: client);
+
+    final first = await service.getTrendingMoviesPage(page: 1, limit: 1);
+    expect(first.movies.single.title, 'Movie 1');
+    expect(first.hasMore, isTrue);
+
+    final second = await service.getTrendingMoviesPage(page: 2, limit: 1);
+    expect(second.movies.single.title, 'Movie 2');
+    expect(second.hasMore, isFalse);
     client.close();
   });
 

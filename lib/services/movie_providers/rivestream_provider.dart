@@ -4,13 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'provider_base.dart';
 
-/// Rivestream Scraper API — единственный найденный публичный JSON-эндпоинт
-/// в начале 2026, который стабильно отдаёт прямые .m3u8 ссылки на фильмы
-/// по TMDB id. Список под-провайдеров (asiacloud, primevids, guru, ...)
-/// получается динамически из `/api/providers`, потом дёргается
-/// `/api/provider?provider={name}&id={tmdb}`.
-///
-/// Источник архитектуры — `kodify-js/MovieDex` (`rive_providers/rive.dart`).
 class RivestreamProvider implements MovieStreamProvider {
   static const String _baseUrl = 'https://scrapper.rivestream.org/api';
 
@@ -44,55 +37,91 @@ class RivestreamProvider implements MovieStreamProvider {
   Future<MovieStream?> fetchStream({
     required int tmdbId,
     String? imdbId,
+    int? season,
+    int? episode,
   }) async {
+    final clock = Stopwatch()..start();
     final providers = await _listProviders();
-    if (providers.isEmpty) return null;
+    final ordered = providers.isEmpty
+        ? _preferred
+        : <String>[
+            ..._preferred.where(providers.contains),
+            ...providers.where((p) => !_preferred.contains(p)),
+          ];
 
-    final ordered = <String>[
-      ..._preferred.where(providers.contains),
-      ...providers.where((p) => !_preferred.contains(p)),
-    ];
-
-    for (final p in ordered) {
-      try {
-        final stream = await _tryProvider(p, tmdbId);
-        if (stream != null) return stream;
-      } on TimeoutException {
-        debugPrint('[Rive] $p timeout');
-      } catch (e) {
-        debugPrint('[Rive] $p error: $e');
+    // Keep a slow server from consuming the entire startup budget.
+    for (var i = 0; i < ordered.length; i += 2) {
+      final left = const Duration(seconds: 7) - clock.elapsed;
+      if (left <= Duration.zero) break;
+      final pair = ordered.skip(i).take(2).toList();
+      final winner = Completer<MovieStream?>();
+      var pending = pair.length;
+      for (final name in pair) {
+        _tryProvider(name, tmdbId, season, episode).then((stream) {
+          if (stream != null && !winner.isCompleted) winner.complete(stream);
+        }).catchError((Object error) {
+          debugPrint('[Rive] $name ${error.runtimeType}');
+        }).whenComplete(() {
+          if (--pending == 0 && !winner.isCompleted) winner.complete(null);
+        });
       }
+      final stream = await winner.future.timeout(left, onTimeout: () => null);
+      if (stream != null) return stream;
     }
     return null;
   }
 
   Future<List<String>> _listProviders() async {
     try {
-      final res = await http
-          .get(Uri.parse('$_baseUrl/providers'))
-          .timeout(const Duration(seconds: 5));
-      if (res.statusCode != 200) return [];
+      final res = await http.get(Uri.parse('$_baseUrl/providers'), headers: {
+        'Accept': 'application/json'
+      }).timeout(const Duration(seconds: 3));
+      if (res.statusCode != 200) {
+        debugPrint('[Rive] /providers HTTP ${res.statusCode}');
+        return [];
+      }
       final json = jsonDecode(res.body);
-      return List<String>.from(json['data'] ?? const []);
+      final list = json is Map ? json['data'] : json;
+      if (list is List) {
+        return list
+            .map((item) => item is Map ? item['name'] : item)
+            .whereType<String>()
+            .where((s) => s.isNotEmpty)
+            .toSet()
+            .toList();
+      }
     } catch (e) {
-      debugPrint('[Rive] /providers failed: $e');
-      return [];
+      debugPrint('[Rive] /providers ${e.runtimeType}');
     }
+    return [];
   }
 
-  Future<MovieStream?> _tryProvider(String provider, int tmdbId) async {
-    final url = '$_baseUrl/provider?provider=$provider&id=$tmdbId';
+  Future<MovieStream?> _tryProvider(
+      String provider, int tmdbId, int? season, int? episode) async {
+    final url = Uri.parse('$_baseUrl/provider').replace(queryParameters: {
+      'provider': provider,
+      'id': '$tmdbId',
+      if (season != null) 'season': '$season',
+      if (episode != null) 'episode': '$episode',
+    }).toString();
     final res = await http.get(Uri.parse(url), headers: {
       'User-Agent': 'Mozilla/5.0',
       'Accept': 'application/json',
-    }).timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) return null;
+    }).timeout(const Duration(seconds: 4));
+    if (res.statusCode != 200) {
+      debugPrint('[Rive] $provider HTTP ${res.statusCode}');
+      return null;
+    }
 
     final decoded = jsonDecode(utf8.decode(res.bodyBytes));
-    final data = decoded['data'] as Map<String, dynamic>?;
-    if (data == null) return null;
-
-    final sources = (data['sources'] as List?) ?? const [];
+    if (decoded is! Map) return null;
+    final data = decoded['data'] ?? decoded;
+    if (data is! Map || data['sources'] is! List) return null;
+    final sources = (data['sources'] as List)
+        .whereType<Map<String, dynamic>>()
+        .where((s) =>
+            s['url'] is String && Uri.tryParse(s['url'])?.hasAuthority == true)
+        .toList();
     if (sources.isEmpty) return null;
 
     final picked = _pickBestSource(sources);
@@ -104,30 +133,54 @@ class RivestreamProvider implements MovieStreamProvider {
     // Иногда URL — обёртка `?url=...&headers=...` от прокси Rivestream.
     final parsed = Uri.parse(rawUrl);
     final cleanUrl = parsed.queryParameters['url'] ?? rawUrl;
-    String? referer;
-    final headersParam = parsed.queryParameters['headers'];
-    if (headersParam != null) {
-      try {
-        final h = jsonDecode(headersParam) as Map<String, dynamic>;
-        referer = h['Referer'] as String? ?? h['referer'] as String?;
-      } catch (_) {}
+    final mediaUri = Uri.tryParse(cleanUrl);
+    if (mediaUri == null ||
+        !mediaUri.hasAuthority ||
+        !const {'http', 'https'}.contains(mediaUri.scheme)) {
+      return null;
     }
-
     final outHeaders = <String, String>{
       'User-Agent':
           'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-      if (referer != null && referer.isNotEmpty) 'Referer': referer,
     };
+    void addHeaders(dynamic values) {
+      if (values is! Map) return;
+      for (final entry in values.entries) {
+        final value = entry.value;
+        if (value is! String ||
+            value.isEmpty ||
+            value.contains(RegExp(r'[\r\n]'))) {
+          continue;
+        }
+        for (final key in const ['Referer', 'Origin', 'User-Agent']) {
+          if (entry.key.toString().toLowerCase() == key.toLowerCase()) {
+            outHeaders[key] = value;
+          }
+        }
+      }
+    }
 
-    final qualities = await _fetchQualities(cleanUrl, outHeaders);
+    addHeaders(data['headers']);
+    addHeaders(picked['headers']);
+    final headersParam = parsed.queryParameters['headers'];
+    if (headersParam != null) {
+      try {
+        addHeaders(jsonDecode(headersParam));
+      } on FormatException {
+        debugPrint('[Rive] Invalid optional media headers');
+      }
+    }
 
-    final captions = (data['captions'] as List?) ?? const [];
+    final qualities = await _fetchQualities(cleanUrl, outHeaders)
+        .timeout(const Duration(milliseconds: 1200), onTimeout: () => []);
+
+    final captions =
+        data['captions'] is List ? data['captions'] as List : const [];
     final subs = <StreamSubtitle>[];
-    for (final raw in captions) {
-      final c = raw as Map<String, dynamic>;
-      final u = (c['file'] as String? ?? c['url'] as String? ?? '').trim();
-      final label = (c['label'] as String? ?? c['lang'] as String? ?? '').trim();
+    for (final c in captions.whereType<Map>()) {
+      final u = '${c['file'] ?? c['url'] ?? ''}'.trim();
+      final label = '${c['label'] ?? c['lang'] ?? ''}'.trim();
       if (u.isNotEmpty && label.isNotEmpty) {
         subs.add(StreamSubtitle(
           url: u,
@@ -138,13 +191,12 @@ class RivestreamProvider implements MovieStreamProvider {
     }
 
     return MovieStream(
-      url: qualities.isNotEmpty ? qualities.first.url : cleanUrl,
+      url: cleanUrl,
       headers: outHeaders,
-      qualities: qualities.isEmpty
-          ? [StreamSource('auto', cleanUrl)]
-          : qualities,
+      qualities:
+          qualities.isEmpty ? [StreamSource('auto', cleanUrl)] : qualities,
       subtitles: subs,
-      audioLanguage: picked['quality'] as String?,
+      audioLanguage: picked['quality']?.toString(),
       providerName: 'Rivestream/$provider',
     );
   }
@@ -156,7 +208,7 @@ class RivestreamProvider implements MovieStreamProvider {
     Map<String, dynamic>? hlsMatch;
     for (final raw in sources) {
       final s = raw as Map<String, dynamic>;
-      final qual = (s['quality'] as String? ?? '').toLowerCase().trim();
+      final qual = (s['quality']?.toString() ?? '').toLowerCase().trim();
       final url = (s['url'] as String? ?? '').trim();
       if (url.isEmpty) continue;
       if (_badLangHints.any(qual.contains)) continue;

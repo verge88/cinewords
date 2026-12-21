@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
@@ -77,17 +78,17 @@ class _TapReaderScreenState extends State<TapReaderScreen> {
 
     final tokens = _tokenize(_text.body);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_text.title),
-        actions: [
-          IconButton(
-            tooltip: 'Следующий текст',
-            onPressed: _next,
-            icon: const Icon(Icons.skip_next_rounded),
-          ),
-        ],
-      ),
+    return PracticePage(
+      icon: Icons.auto_stories_rounded,
+      scrollBody: false,
+      title: Text(_text.title),
+      actions: [
+        IconButton(
+          tooltip: 'Следующий текст',
+          onPressed: _next,
+          icon: const Icon(Icons.skip_next_rounded),
+        ),
+      ],
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
         child: Column(
@@ -101,14 +102,13 @@ class _TapReaderScreenState extends State<TapReaderScreen> {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.touch_app_rounded,
-                      color: cs.onTertiaryContainer),
+                  Icon(Icons.touch_app_rounded, color: cs.onTertiaryContainer),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Тапните любое слово, чтобы увидеть определение и добавить его в SRS.',
-                      style: tt.bodySmall
-                          ?.copyWith(color: cs.onTertiaryContainer),
+                      'Нажмите на слово, чтобы узнать значение и добавить его в словарь. Удерживайте, чтобы услышать произношение.',
+                      style:
+                          tt.bodySmall?.copyWith(color: cs.onTertiaryContainer),
                     ),
                   ),
                 ],
@@ -126,8 +126,6 @@ class _TapReaderScreenState extends State<TapReaderScreen> {
                         onTap: () => _onWordTap(tok.text),
                         onLongPress: () => TtsService.speak(tok.text),
                         child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 1),
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
                           decoration: BoxDecoration(
                             color: added
                                 ? cs.primary.withOpacity(0.15)
@@ -137,7 +135,8 @@ class _TapReaderScreenState extends State<TapReaderScreen> {
                           child: Text(
                             tok.text,
                             style: tt.titleMedium?.copyWith(
-                              height: 1.65,
+                              height: 1.8,
+                              fontSize: 18,
                               fontWeight: FontWeight.w500,
                               color: added ? cs.primary : cs.onSurface,
                               decoration:
@@ -151,7 +150,7 @@ class _TapReaderScreenState extends State<TapReaderScreen> {
                   }
                   return TextSpan(
                     text: tok.text,
-                    style: tt.titleMedium?.copyWith(height: 1.65),
+                    style: tt.titleMedium?.copyWith(height: 1.8, fontSize: 18),
                   );
                 }).toList(),
               ),

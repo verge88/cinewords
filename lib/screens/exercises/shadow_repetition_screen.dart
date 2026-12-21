@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -84,17 +85,16 @@ class _ShadowRepetitionScreenState extends State<ShadowRepetitionScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Теневое повторение'),
-        actions: [
-          IconButton(
-            tooltip: 'Следующая фраза',
-            onPressed: _next,
-            icon: const Icon(Icons.skip_next_rounded),
-          ),
-        ],
-      ),
+    return PracticePage(
+      icon: Icons.graphic_eq_rounded,
+      title: const Text('Теневое повторение'),
+      actions: [
+        IconButton(
+          tooltip: 'Следующая фраза',
+          onPressed: _next,
+          icon: const Icon(Icons.skip_next_rounded),
+        ),
+      ],
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -112,8 +112,8 @@ class _ShadowRepetitionScreenState extends State<ShadowRepetitionScreen> {
                 border: Border.all(color: cs.outlineVariant.withOpacity(0.3)),
               ),
               child: Text(_phrase,
-                  style: tt.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w700, height: 1.4)),
+                  style: tt.headlineSmall
+                      ?.copyWith(fontWeight: FontWeight.w700, height: 1.4)),
             ).animate(key: ValueKey(_index)).fadeIn().slideY(begin: 0.05),
             const SizedBox(height: 12),
             Row(
@@ -137,7 +137,6 @@ class _ShadowRepetitionScreenState extends State<ShadowRepetitionScreen> {
               ],
             ),
             const SizedBox(height: 24),
-
             Text('Шаг 2. Повторите вслух, затем впишите что произнесли',
                 style: tt.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 8),
@@ -152,11 +151,10 @@ class _ShadowRepetitionScreenState extends State<ShadowRepetitionScreen> {
             const SizedBox(height: 12),
             FilledButton(
               onPressed: _check,
-              style:
-                  FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48)),
               child: const Text('Проверить'),
             ),
-
             if (_checked) ...[
               const SizedBox(height: 24),
               _ScoreCard(
@@ -202,8 +200,8 @@ class _ScoreCard extends StatelessWidget {
   });
 
   Color _color(BuildContext ctx) {
-    if (similarity >= 0.85) return Colors.green;
-    if (similarity >= 0.6) return Colors.orange;
+    if (similarity >= 0.85) return Theme.of(ctx).colorScheme.primary;
+    if (similarity >= 0.6) return Theme.of(ctx).colorScheme.secondary;
     return Theme.of(ctx).colorScheme.error;
   }
 
@@ -230,8 +228,8 @@ class _ScoreCard extends StatelessWidget {
                   color: color),
               const SizedBox(width: 8),
               Text('Совпадение: $pct%',
-                  style: tt.titleMedium?.copyWith(
-                      color: color, fontWeight: FontWeight.w700)),
+                  style: tt.titleMedium
+                      ?.copyWith(color: color, fontWeight: FontWeight.w700)),
               const Spacer(),
               Text('Δ $distance',
                   style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant)),

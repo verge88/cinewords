@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
+import '../../widgets/catalog_thumbnail.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/video_item.dart';
+import '../../widgets/tab_chrome.dart';
 import '../../providers/video_provider.dart';
 import '../../services/supabase_service.dart';
 import '../../services/youtube_data_service.dart';
@@ -76,10 +77,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     if (!mounted) return;
     final videos = context.read<VideoProvider>();
 
-    await Future.wait<void>([
-      if (videos.featuredVideos.isEmpty) videos.loadFeatured(),
-      if (videos.trendingVideos.isEmpty) videos.loadTrending(),
-    ]);
+    await videos.loadRandomVideos(refresh: true);
 
     if (mounted) setState(() => _isBootstrapping = false);
   }
@@ -94,7 +92,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       await videos.loadCategory(_category);
       return;
     }
-    await Future.wait<void>([videos.loadFeatured(), videos.loadTrending()]);
+    await videos.loadRandomVideos(refresh: true);
   }
 
   /// Бесконечная прокрутка работает только для результатов поиска —
@@ -188,9 +186,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }
   }
 
-  /// Источник ленты: поиск → категория → рекомендации.
-  /// Рекомендации склеены из featured и trending с дедупликацией,
-  /// чтобы лента не была короткой на свежем аккаунте.
+  /// Источник ленты: поиск → категория → случайные рекомендации.
   List<VideoItem> _feed(VideoProvider videos) {
     List<VideoItem> items;
 
@@ -199,11 +195,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     } else if (_category != 'all') {
       items = videos.getByCategory(_category);
     } else {
-      final seen = <String>{};
-      items = [
-        for (final video in [...videos.featuredVideos, ...videos.trendingVideos])
-          if (seen.add(video.youtubeId)) video,
-      ];
+      items = videos.randomVideos;
     }
 
     if (_difficulty == 'all') return items;
@@ -218,22 +210,25 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final isBusy = videos.isLoading || _isBootstrapping;
 
     return Scaffold(
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      floatingActionButton: FloatingActionButton(
-        heroTag: 'catalog_search_fab',
-        onPressed: _toggleSearch,
-        tooltip: _isSearchOpen ? 'Закрыть поиск' : 'Поиск видео',
-        child: Icon(_isSearchOpen ? Icons.close_rounded : Icons.search_rounded),
-      ),
       body: RefreshIndicator(
         onRefresh: _refresh,
         child: CustomScrollView(
           controller: _scrollController,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
-            // Поисковая строка остаётся наверху экрана — открывается кнопкой
-            // из правого нижнего угла.
             SliverAppBar(
+              toolbarHeight: 72,
+              flexibleSpace: const FrostedHeader(),
+              actions: [
+                IconButton.filledTonal(
+                  onPressed: _toggleSearch,
+                  tooltip: _isSearchOpen ? 'Закрыть поиск' : 'Поиск видео',
+                  icon: Icon(_isSearchOpen
+                      ? Icons.close_rounded
+                      : Icons.search_rounded),
+                ),
+                const SizedBox(width: 16),
+              ],
               pinned: true,
               elevation: 0,
               scrolledUnderElevation: 2,
@@ -252,11 +247,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                         _searchFocus.requestFocus();
                       },
                     )
-                  : Text(
-                      'Видео',
-                      style: theme.textTheme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
+                  : const TabHeading('Видео'),
               bottom: PreferredSize(
                 preferredSize: const Size.fromHeight(52),
                 child: _ChipsBar(
@@ -313,19 +304,36 @@ class _CatalogScreenState extends State<CatalogScreen> {
                 ),
               )
             else
-              SliverList.separated(
-                itemCount: feed.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 4),
-                itemBuilder: (context, index) {
-                  final video = feed[index];
-                  return _VideoTile(
-                    video: video,
-                    isFavorite: videos.isFavorite(video.youtubeId),
-                    onTap: () => _openVideo(video),
-                    onToggleFavorite: () => videos.toggleFavorite(video),
-                  );
-                },
-              ),
+              SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  sliver: SliverLayoutBuilder(builder: (context, box) {
+                    final columns =
+                        (box.crossAxisExtent / 310).floor().clamp(1, 3);
+                    Widget tile(int index) {
+                      final video = feed[index];
+                      return _VideoTile(
+                          video: video,
+                          isFavorite: videos.isFavorite(video.youtubeId),
+                          onTap: () => _openVideo(video),
+                          onToggleFavorite: () => videos.toggleFavorite(video));
+                    }
+
+                    return SliverList.builder(
+                        itemCount: (feed.length / columns).ceil(),
+                        itemBuilder: (_, row) => Padding(
+                            padding: const EdgeInsets.only(bottom: 18),
+                            child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (var i = 0; i < columns; i++) ...[
+                                    if (i > 0) const SizedBox(width: 16),
+                                    Expanded(
+                                        child: row * columns + i < feed.length
+                                            ? tile(row * columns + i)
+                                            : const SizedBox.shrink()),
+                                  ],
+                                ])));
+                  })),
 
             // Индикатор догрузки следующей страницы поиска.
             if (feed.isNotEmpty && videos.isLoading)
@@ -335,9 +343,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   child: Center(child: CircularProgressIndicator()),
                 ),
               ),
-
-            // Место под FAB и таббар, чтобы кнопка не накрывала последнюю карточку.
-            const SliverToBoxAdapter(child: SizedBox(height: 96)),
           ],
         ),
       ),
@@ -346,7 +351,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   String get _difficultyLabel {
     if (_difficulty == 'all') return 'Уровень';
-    return _difficulties.firstWhere((d) => d.$1 == _difficulty).$2.split(' · ').first;
+    return _difficulties
+        .firstWhere((d) => d.$1 == _difficulty)
+        .$2
+        .split(' · ')
+        .first;
   }
 
   /// Переход открывается синхронно, до любых сетевых операций: раньше здесь
@@ -445,6 +454,11 @@ class _ChipsBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    TextStyle? style(bool selected) =>
+        Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: selected ? cs.surface : cs.onSurface,
+            fontWeight: FontWeight.w600);
     return SizedBox(
       height: 52,
       child: ListView.separated(
@@ -456,9 +470,14 @@ class _ChipsBar extends StatelessWidget {
           if (index == 0) {
             return FilterChip(
               selected: isDifficultyActive,
+              selectedColor: cs.onSurface,
               showCheckmark: false,
-              avatar: const Icon(Icons.tune_rounded, size: 18),
-              label: Text(difficultyLabel),
+              avatar: Icon(Icons.tune_rounded,
+                  size: 18,
+                  color: isDifficultyActive
+                      ? Theme.of(context).colorScheme.surface
+                      : Theme.of(context).colorScheme.onSurfaceVariant),
+              label: Text(difficultyLabel, style: style(isDifficultyActive)),
               onSelected: (_) => onDifficultyTap(),
             );
           }
@@ -467,9 +486,14 @@ class _ChipsBar extends StatelessWidget {
           final selected = selectedCategory == value;
           return FilterChip(
             selected: selected,
+            selectedColor: cs.onSurface,
             showCheckmark: false,
-            avatar: Icon(icon, size: 18),
-            label: Text(label),
+            avatar: Icon(icon,
+                size: 18,
+                color: selected
+                    ? Theme.of(context).colorScheme.surface
+                    : Theme.of(context).colorScheme.onSurfaceVariant),
+            label: Text(label, style: style(selected)),
             onSelected: (_) => onCategorySelected(value),
           );
         },
@@ -503,55 +527,57 @@ class _VideoTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Превью во всю ширину — как в мобильном YouTube.
-          Stack(
-            children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: video.thumbnailUrl == null
-                    ? ColoredBox(color: cs.surfaceContainerHighest)
-                    : CachedNetworkImage(
-                        imageUrl: video.thumbnailUrl!,
-                        fit: BoxFit.cover,
-                        fadeInDuration: const Duration(milliseconds: 150),
-                        placeholder: (_, __) =>
-                            ColoredBox(color: cs.surfaceContainerHighest),
-                        errorWidget: (_, __, ___) => ColoredBox(
-                          color: cs.surfaceContainerHighest,
-                          child: Icon(
-                            Icons.broken_image_outlined,
-                            color: cs.onSurfaceVariant,
+          ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Stack(
+                children: [
+                  AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: video.thumbnailUrl == null
+                        ? ColoredBox(
+                            color: cs.surfaceContainerHighest,
+                            child: Icon(Icons.play_circle_outline_rounded,
+                                size: 46, color: cs.onSurfaceVariant))
+                        : CatalogThumbnail(
+                            url: video.thumbnailUrl!,
+                            placeholder:
+                                ColoredBox(color: cs.surfaceContainerHighest),
+                            error: ColoredBox(
+                              color: cs.surfaceContainerHighest,
+                              child: Icon(
+                                Icons.broken_image_outlined,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
                           ),
+                  ),
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Row(
+                      children: [
+                        _Badge(
+                          text: video.difficultyLabel,
+                          background: Colors.white,
+                          foreground: Colors.black.withValues(alpha: 0.8),
                         ),
-                      ),
-              ),
-              Positioned(
-                right: 8,
-                bottom: 8,
-                child: Row(
-                  children: [
-                    _Badge(
-                      text: video.difficultyLabel,
-                      background: Color(video.difficultyColorValue),
-                      foreground: Colors.black.withValues(alpha: 0.8),
+                        if (video.formattedDuration.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          _Badge(
+                            text: video.formattedDuration,
+                            background: Colors.black.withValues(alpha: 0.78),
+                            foreground: Colors.white,
+                          ),
+                        ],
+                      ],
                     ),
-                    if (video.formattedDuration.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      _Badge(
-                        text: video.formattedDuration,
-                        background: Colors.black.withValues(alpha: 0.78),
-                        foreground: Colors.white,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
+                  ),
+                ],
+              )),
 
           // Мета-блок: аватар канала, заголовок в две строки, подпись.
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 4, 16),
+            padding: const EdgeInsets.fromLTRB(2, 12, 0, 0),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -753,7 +779,9 @@ class _EmptyFeed extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              isSearch ? Icons.search_off_rounded : Icons.video_library_outlined,
+              isSearch
+                  ? Icons.search_off_rounded
+                  : Icons.video_library_outlined,
               size: 56,
               color: cs.onSurfaceVariant,
             ),

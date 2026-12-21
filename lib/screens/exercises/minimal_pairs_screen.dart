@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -67,27 +68,26 @@ class _MinimalPairsScreenState extends State<MinimalPairsScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Минимальные пары'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Center(
-              child: Row(
-                children: [
-                  Icon(Icons.local_fire_department_rounded,
-                      color: cs.tertiary, size: 18),
-                  const SizedBox(width: 4),
-                  Text('$_streak',
-                      style: tt.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700, color: cs.tertiary)),
-                ],
-              ),
+    return PracticePage(
+      icon: Icons.hearing_rounded,
+      title: const Text('Минимальные пары'),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 16),
+          child: Center(
+            child: Row(
+              children: [
+                Icon(Icons.local_fire_department_rounded,
+                    color: cs.tertiary, size: 18),
+                const SizedBox(width: 4),
+                Text('$_streak',
+                    style: tt.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700, color: cs.tertiary)),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -106,8 +106,7 @@ class _MinimalPairsScreenState extends State<MinimalPairsScreen> {
               onPressed: _playTarget,
               icon: const Icon(Icons.headset_rounded),
               label: const Text('Прослушать ещё раз'),
-              style: FilledButton.styleFrom(
-                  minimumSize: const Size(220, 54)),
+              style: FilledButton.styleFrom(minimumSize: const Size(220, 54)),
             ),
             const SizedBox(height: 36),
             Row(
@@ -186,9 +185,9 @@ class _PairCard extends StatelessWidget {
     Color text = cs.onSurface;
     if (isAnswered) {
       if (isCorrect) {
-        bg = Colors.green.withOpacity(0.18);
-        border = Colors.green;
-        text = Colors.green;
+        bg = cs.primary;
+        border = cs.primary;
+        text = cs.onPrimary;
       } else if (isWrongChoice) {
         bg = cs.error.withOpacity(0.18);
         border = cs.error;
@@ -208,9 +207,9 @@ class _PairCard extends StatelessWidget {
         ),
         child: Column(
           children: [
-            Text(word,
-                style: tt.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w800, color: text)),
+            Text(isAnswered && isWrongChoice ? '× $word' : word,
+                style: tt.headlineMedium
+                    ?.copyWith(fontWeight: FontWeight.w800, color: text)),
             const SizedBox(height: 8),
             IconButton.filledTonal(
               onPressed: onSpeak,

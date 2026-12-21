@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import '../../widgets/tab_chrome.dart';
 import 'package:provider/provider.dart';
 import '../../providers/vocabulary_provider.dart';
 import '../../models/word_card.dart';
@@ -32,16 +32,20 @@ class _VocabularyScreenState extends State<VocabularyScreen>
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    String t(String ru, String en) => trainingText(context, ru, en);
     final vocab = context.watch<VocabularyProvider>();
 
-    final currentList =
-        _selectedType == 'word' ? vocab.wordsOnly : vocab.phrasesOnly;
+    final groups =
+        _selectedType == 'word' ? vocab.wordGroups : vocab.phraseGroups;
 
     return Scaffold(
       body: NestedScrollView(
         headerSliverBuilder: (context, innerBoxIsScrolled) => [
-          SliverAppBar.medium(
-            title: Text('Vocabulary', style: tt.headlineMedium),
+          SliverAppBar(
+            toolbarHeight: 72,
+            titleSpacing: 20,
+            flexibleSpace: const FrostedHeader(),
+            title: TabHeading(t('Мои слова', 'Vocabulary')),
             actions: [
               IconButton(
                 tooltip: 'Словарь',
@@ -60,98 +64,120 @@ class _VocabularyScreenState extends State<VocabularyScreen>
                   MaterialPageRoute(builder: (_) => const ExercisesHubScreen()),
                 ),
               ),
-              if (vocab.allWords.isNotEmpty)
-                FilledButton.icon(
-                  onPressed: () {
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ExercisesHubScreen(
-                              initialMode: vocab.allWords.any((w) =>
-                                      w.isDueForReview &&
-                                      (w.translation?.trim().isNotEmpty ??
-                                          false))
-                                  ? TrainingMode.review
-                                  : TrainingMode.daily),
-                        ));
-                  },
-                  icon: const Icon(Icons.school_rounded, size: 18),
-                  label:
-                      Text(trainingText(context, 'Тренироваться', 'Practice')),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                  ),
-                ),
               const SizedBox(width: 12),
             ],
           ),
-
-          // Stats bar
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _StatBadge(
-                        'New',
-                        currentList.where((w) => w.status == 'new').length,
-                        cs.tertiary),
-                    const SizedBox(width: 8),
-                    _StatBadge(
-                        'Learning',
-                        currentList.where((w) => w.status == 'learning').length,
-                        cs.primary),
-                    const SizedBox(width: 8),
-                    _StatBadge(
-                        'Review',
-                        currentList.where((w) => w.status == 'review').length,
-                        cs.secondary),
-                    const SizedBox(width: 8),
-                    _StatBadge(
-                        'Mastered',
-                        currentList.where((w) => w.status == 'mastered').length,
-                        Colors.green),
-                  ],
-                ),
-              ),
-            ).animate().fadeIn(),
-          ),
-
-          // Type toggle
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-              child: SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(
-                      value: 'word',
-                      label: Text('Words'),
-                      icon: Icon(Icons.abc_rounded)),
-                  ButtonSegment(
-                      value: 'phrase',
-                      label: Text('Phrases'),
-                      icon: Icon(Icons.format_quote_rounded)),
-                ],
-                selected: {_selectedType},
-                onSelectionChanged: (set) {
-                  setState(() => _selectedType = set.first);
-                },
-              ),
-            ),
-          ),
-
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TabSwitch<String>(
+                            options: {
+                              'word': t('Слова', 'Words'),
+                              'phrase': t('Фразы', 'Phrases')
+                            },
+                            selected: _selectedType,
+                            onChanged: (value) =>
+                                setState(() => _selectedType = value)),
+                        const SizedBox(height: 14),
+                        Card(
+                            child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Row(children: [
+                                        Expanded(
+                                            child: Text(
+                                                t('Изучено', 'Mastered'),
+                                                style: tt.titleMedium)),
+                                        Text(
+                                            '${groups.mastered.length} / ${groups.all.length}',
+                                            style: tt.titleMedium),
+                                      ]),
+                                      const SizedBox(height: 12),
+                                      LinearProgressIndicator(
+                                          value: groups.all.isEmpty
+                                              ? 0
+                                              : groups.mastered.length /
+                                                  groups.all.length,
+                                          color: cs.onSurface,
+                                          backgroundColor:
+                                              cs.surfaceContainerHighest,
+                                          minHeight: 7,
+                                          borderRadius:
+                                              BorderRadius.circular(8)),
+                                      const SizedBox(height: 12),
+                                      Wrap(
+                                          spacing: 16,
+                                          runSpacing: 6,
+                                          children: [
+                                            for (final stat in [
+                                              (
+                                                t('Новые', 'New'),
+                                                groups.fresh.length
+                                              ),
+                                              (
+                                                t('Учу', 'Learning'),
+                                                groups.learningCount
+                                              ),
+                                              (
+                                                t('Повтор', 'Review'),
+                                                groups.reviewCount
+                                              )
+                                            ])
+                                              Text('${stat.$1}  ${stat.$2}',
+                                                  style: tt.labelMedium?.copyWith(
+                                                      color:
+                                                          cs.onSurfaceVariant)),
+                                          ]),
+                                      if (vocab.allWords.isNotEmpty) ...[
+                                        const SizedBox(height: 14),
+                                        FilledButton.icon(
+                                          onPressed: () {
+                                            Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => ExercisesHubScreen(
+                                                      initialMode: vocab
+                                                              .allWords
+                                                              .any((w) =>
+                                                                  w.isDueForReview &&
+                                                                  (w.translation
+                                                                          ?.trim()
+                                                                          .isNotEmpty ??
+                                                                      false))
+                                                          ? TrainingMode.review
+                                                          : TrainingMode.daily),
+                                                ));
+                                          },
+                                          icon: const Icon(Icons.school_rounded,
+                                              size: 18),
+                                          label: Text(
+                                              t('Тренироваться', 'Practice'),
+                                              style: tt.titleSmall?.copyWith(
+                                                  color: cs.onPrimary)),
+                                          style: FilledButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 16),
+                                          ),
+                                        ),
+                                      ],
+                                    ]))),
+                      ]))),
           SliverPersistentHeader(
             pinned: true,
             delegate: _TabBarDelegate(
               TabBar(
                 controller: _tabController,
-                tabs: const [
-                  Tab(text: 'All'),
-                  Tab(text: 'New'),
-                  Tab(text: 'Learning'),
-                  Tab(text: 'Mastered'),
+                tabs: [
+                  Tab(text: t('Все', 'All')),
+                  Tab(text: t('Новые', 'New')),
+                  Tab(text: t('В работе', 'Learning')),
+                  Tab(text: t('Изучено', 'Mastered')),
                 ],
                 isScrollable: true,
                 tabAlignment: TabAlignment.start,
@@ -163,18 +189,10 @@ class _VocabularyScreenState extends State<VocabularyScreen>
         body: TabBarView(
           controller: _tabController,
           children: [
-            _buildWordList(currentList, vocab),
-            _buildWordList(
-                currentList.where((w) => w.status == 'new').toList(), vocab),
-            _buildWordList(
-                currentList
-                    .where(
-                        (w) => w.status == 'learning' || w.status == 'review')
-                    .toList(),
-                vocab),
-            _buildWordList(
-                currentList.where((w) => w.status == 'mastered').toList(),
-                vocab),
+            _buildWordList(groups.all, vocab),
+            _buildWordList(groups.fresh, vocab),
+            _buildWordList(groups.learning, vocab),
+            _buildWordList(groups.mastered, vocab),
           ],
         ),
       ),
@@ -187,22 +205,26 @@ class _VocabularyScreenState extends State<VocabularyScreen>
     }
 
     if (words.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      return ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
           children: [
-            Icon(Icons.book_outlined,
-                size: 56,
+            Icon(Icons.bookmarks_outlined,
+                size: 38,
                 color: Theme.of(context).colorScheme.onSurfaceVariant),
-            const SizedBox(height: 16),
-            Text('No words yet',
+            const SizedBox(height: 14),
+            Text(trainingText(context, 'Пока нет карточек', 'No cards yet'),
+                textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text('Tap words in video subtitles to add them!',
-                style: Theme.of(context).textTheme.bodyMedium),
-          ],
-        ),
-      );
+            const SizedBox(height: 6),
+            Text(
+                trainingText(
+                    context,
+                    'Нажмите на слово в субтитрах, чтобы сохранить его здесь.',
+                    'Tap a word in the subtitles to save it here.'),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ]);
     }
 
     return ListView.builder(
@@ -220,13 +242,14 @@ class _VocabularyScreenState extends State<VocabularyScreen>
               color: Theme.of(context).colorScheme.error,
               borderRadius: BorderRadius.circular(20),
             ),
-            child: const Icon(Icons.delete_outline, color: Colors.white),
+            child: Icon(Icons.delete_outline,
+                color: Theme.of(context).colorScheme.onError),
           ),
           onDismissed: (_) => vocab.deleteWord(word.id),
           child: VocabularyCard(
             wordCard: word,
             onSpeak: () => TtsService.speak(word.word),
-          ).animate(delay: (index * 50).ms).fadeIn().slideX(begin: 0.03),
+          ),
         );
       },
     );
@@ -236,43 +259,6 @@ class _VocabularyScreenState extends State<VocabularyScreen>
   void dispose() {
     _tabController.dispose();
     super.dispose();
-  }
-}
-
-class _StatBadge extends StatelessWidget {
-  final String label;
-  final int count;
-  final Color color;
-
-  const _StatBadge(this.label, this.count, this.color);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 85,
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        children: [
-          Text(
-            '$count',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: color.withValues(alpha: 0.8),
-                ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
@@ -293,5 +279,6 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   double get minExtent => tabBar.preferredSize.height;
 
   @override
-  bool shouldRebuild(covariant _TabBarDelegate oldDelegate) => false;
+  bool shouldRebuild(covariant _TabBarDelegate oldDelegate) =>
+      oldDelegate.tabBar != tabBar || oldDelegate.bgColor != bgColor;
 }

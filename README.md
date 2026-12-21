@@ -39,6 +39,19 @@ Optional UI previews are exported to `build/training_previews`:
 flutter --no-version-check test --no-pub --dart-define=TRAINING_PREVIEWS=true test/widgets/training_flow_test.dart
 ```
 
+## Movie player
+
+CineWords is the default for films and episodes. Choose **Профиль → Настройки →
+Плеер фильмов и сериалов** to switch to the source player on this device.
+The second button on a title opens the other mode for one viewing.
+
+Embedded sources still provide the stream. Start playback in the video if
+the source requires a tap. When a controllable video becomes available,
+CineWords offers seeking, speed control (0.5×–2×) and interactive lines.
+Double-tap either side to skip five seconds. Use CC to select English,
+Russian, both or no on-screen captions. The transcript remains available
+for study. In source mode only the provider's controls and captions are used.
+
 ## Movie subtitles
 
 The **Фильмы и сериалы** catalogue includes separate movie and series tabs.
@@ -65,6 +78,21 @@ flutter run --dart-define=SUBDL_API_KEY=your_key
 
 Keep the key out of source control. Direct subtitle URLs supplied by a video
 provider are still used before searching SubDL.
+
+When SubDL has no track, the movie WebView automatically reads the embedded
+player's English/Russian captions (HTML text tracks and JW Player VTT/SRT files).
+Requests run inside the player frame, retaining normal browser session and CORS
+behaviour. No extra API key is needed for this fallback. Captions discovered
+after pressing Play are imported automatically; changing source or episode
+invalidates pending responses. Buffered streaming cues are accumulated but are
+not cached as a complete episode. If the embedded source exposes no readable
+caption track, replicas remain unavailable.
+
+```sh
+flutter --no-version-check test --no-pub test/providers/movie_subtitle_fallback_test.dart test/services/embedded_subtitle_bridge_test.dart
+node test/services/embedded_subtitle_script_test.cjs
+node test/services/movie_media_bridge_script_test.cjs
+```
 
 ## Getting Started
 

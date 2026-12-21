@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/movie.dart';
+import '../models/movie_page.dart';
 
 /// Прямой URL потока + (опционально) URL файла субтитров,
 /// извлечённые из метаданных Internet Archive.
@@ -27,28 +28,45 @@ class ArchiveOrgService {
   final http.Client _client = http.Client();
 
   Future<List<Movie>> getTrendingMovies({int limit = 30}) {
-    return _search(
+    return getTrendingMoviesPage(limit: limit).then((page) => page.movies);
+  }
+
+  Future<MoviePage> getTrendingMoviesPage({int page = 1, int limit = 30}) {
+    return _searchPage(
       query:
           'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4)',
       sort: 'downloads desc',
+      page: page,
       limit: limit,
     );
   }
 
   Future<List<Movie>> searchMovies(String query, {int limit = 30}) {
-    if (query.trim().isEmpty) return getTrendingMovies(limit: limit);
+    return searchMoviesPage(query, limit: limit).then((page) => page.movies);
+  }
+
+  Future<MoviePage> searchMoviesPage(
+    String query, {
+    int page = 1,
+    int limit = 30,
+  }) {
+    if (query.trim().isEmpty) {
+      return getTrendingMoviesPage(page: page, limit: limit);
+    }
     final escaped = query.replaceAll('"', r'\"');
-    return _search(
+    return _searchPage(
       query:
           'mediatype:(movies) AND format:(MPEG4) AND (title:("$escaped") OR description:("$escaped"))',
       sort: 'downloads desc',
+      page: page,
       limit: limit,
     );
   }
 
-  Future<List<Movie>> _search({
+  Future<MoviePage> _searchPage({
     required String query,
     required String sort,
+    required int page,
     required int limit,
   }) async {
     final uri = Uri.parse(_searchUrl).replace(queryParameters: {
@@ -56,20 +74,27 @@ class ArchiveOrgService {
       'fl[]': 'identifier,title,description,year,creator',
       'sort[]': sort,
       'rows': '$limit',
-      'page': '1',
+      'page': '$page',
       'output': 'json',
     });
     debugPrint('[Archive] GET $uri');
-    final res = await _client.get(uri).timeout(_timeout);
+    final res = await _client.get(uri);
     if (res.statusCode != 200) {
       throw Exception('Archive.org HTTP ${res.statusCode}');
     }
     final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-    final docs = (json['response']?['docs'] as List?) ?? [];
-    return docs
+    final response = json['response'] as Map<String, dynamic>? ?? {};
+    final docs = response['docs'] as List? ?? [];
+    final movies = docs
         .map((d) => _toMovie(d as Map<String, dynamic>))
         .where((m) => m.title.isNotEmpty)
         .toList();
+    final numFound = (response['numFound'] as num?)?.toInt();
+    return MoviePage(
+      movies: movies,
+      hasMore:
+          numFound == null ? docs.length >= limit : page * limit < numFound,
+    );
   }
 
   Movie _toMovie(Map<String, dynamic> j) {
@@ -115,7 +140,9 @@ class ArchiveOrgService {
       final n = name.toLowerCase();
       final f = format.toLowerCase();
       if (n.endsWith('.mp4') || n.endsWith('.m4v')) return true;
-      if (f.contains('h.264') || f == 'mpeg4' || f == '512kb mpeg4') return true;
+      if (f.contains('h.264') || f == 'mpeg4' || f == '512kb mpeg4') {
+        return true;
+      }
       return false;
     }
 

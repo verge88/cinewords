@@ -1,4 +1,4 @@
-import 'package:cached_network_image/cached_network_image.dart';
+import 'catalog_thumbnail.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -79,20 +79,22 @@ class VideoCard extends StatelessWidget {
                   Positioned(
                     right: 6,
                     top: 6,
-                    child: Consumer<VideoProvider>(
-                      builder: (context, provider, _) {
-                        final isFavorite = provider.isFavorite(video.id);
+                    child: Selector<VideoProvider, bool>(
+                      selector: (_, provider) => provider.isFavorite(video.id),
+                      builder: (context, isFavorite, _) {
                         return IconButton(
                           tooltip: isFavorite
                               ? 'Убрать из избранного'
                               : 'Добавить в избранное',
-                          onPressed: () => provider.toggleFavorite(video),
+                          onPressed: () => context
+                              .read<VideoProvider>()
+                              .toggleFavorite(video),
                           icon: Icon(
                             isFavorite
                                 ? Icons.favorite_rounded
                                 : Icons.favorite_outline_rounded,
                           ),
-                          color: isFavorite ? cs.error : cs.onInverseSurface,
+                          color: cs.onInverseSurface,
                           style: IconButton.styleFrom(
                             backgroundColor:
                                 cs.inverseSurface.withValues(alpha: 0.84),
@@ -113,8 +115,8 @@ class VideoCard extends StatelessWidget {
                 children: [
                   Text(
                     video.title,
-                    style: (isCompact ? tt.titleSmall : tt.titleMedium)
-                        ?.copyWith(
+                    style:
+                        (isCompact ? tt.titleSmall : tt.titleMedium)?.copyWith(
                       color: cs.onSurface,
                       fontWeight: FontWeight.w700,
                       height: 1.22,
@@ -195,19 +197,10 @@ class _Thumbnail extends StatelessWidget {
       );
     }
 
-    return CachedNetworkImage(
-      imageUrl: url,
-      fit: BoxFit.cover,
-      placeholder: (_, __) => ColoredBox(
-        color: cs.surfaceContainerHighest,
-        child: Center(
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: cs.primary,
-          ),
-        ),
-      ),
-      errorWidget: (_, __, ___) => ColoredBox(
+    return CatalogThumbnail(
+      url: url,
+      placeholder: ColoredBox(color: cs.surfaceContainerHighest),
+      error: ColoredBox(
         color: cs.surfaceContainerHighest,
         child: Center(
           child: Icon(

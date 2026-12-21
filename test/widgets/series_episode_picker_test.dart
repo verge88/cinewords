@@ -1,10 +1,7 @@
-import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:cinewords/models/movie.dart';
+import 'package:cinewords/models/movie_page.dart';
 import 'package:cinewords/models/series_episode.dart';
 import 'package:cinewords/screens/catalog/movie_catalog_screen.dart';
 import 'package:cinewords/screens/catalog/movie_detail_screen.dart';
@@ -31,6 +28,64 @@ const seasons = [
   ]),
 ];
 
+class _CatalogFixture extends KinopoiskService {
+  @override
+  Future<MoviePage> getTrendingMoviesPage({
+    int page = 1,
+    int limit = 30,
+    bool? series,
+  }) async =>
+      MoviePage(
+        movies: page == 1
+            ? [
+                const Movie(
+                  id: 1,
+                  title: 'Current movie',
+                  overview: '',
+                  posterUrl: '',
+                  backdropUrl: '',
+                  releaseDate: '2024',
+                  voteAverage: 8,
+                  info: MovieInfo(genres: ['Драма']),
+                ),
+                const Movie(
+                  id: 2,
+                  title: 'Current series',
+                  overview: '',
+                  posterUrl: '',
+                  backdropUrl: '',
+                  releaseDate: '2024',
+                  voteAverage: 8,
+                  isSeries: true,
+                  info: MovieInfo(genres: ['Комедия']),
+                ),
+                for (var id = 3; id <= 30; id++)
+                  Movie(
+                    id: id,
+                    title: 'Movie $id',
+                    overview: '',
+                    posterUrl: '',
+                    backdropUrl: '',
+                    releaseDate: '2024',
+                    voteAverage: 8,
+                    info: const MovieInfo(genres: ['Ужасы']),
+                  ),
+              ]
+            : [
+                const Movie(
+                  id: 31,
+                  title: 'Next page movie',
+                  overview: '',
+                  posterUrl: '',
+                  backdropUrl: '',
+                  releaseDate: '2024',
+                  voteAverage: 8,
+                ),
+              ],
+        hasMore: page == 1,
+      );
+}
+
 Widget picker(
     {SeasonsLoader? load,
     ValueChanged<EpisodeSelection>? onChanged,
@@ -55,6 +110,55 @@ Widget picker(
 }
 
 void main() {
+  testWidgets('episode thumbnails, credits and collapsing watch button',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final details = Movie.fromKinopoisk(const {
+      'id': 1,
+      'persons': [
+        {'name': 'Алексей', 'enProfession': 'actor', 'description': 'Макс'},
+        {'name': 'Анна', 'enProfession': 'director'},
+      ],
+      'productionCompanies': [
+        {'name': 'Студия 1'}
+      ]
+    });
+    expect(
+        SeriesEpisode.fromJson({
+          'number': 2,
+          'still': {'url': 'frame'}
+        }).previewUrl,
+        'frame');
+    await tester.pumpWidget(MaterialApp(
+        home: MovieDetailScreen(
+            movie: series,
+            loadDetails: (_) async => details,
+            loadSeasons: (_) async => seasons)));
+    await tester.pumpAndSettle();
+    final button = find.byKey(const ValueKey('watch'));
+    expect(tester.getSize(button).width, 288);
+    expect(find.text('Алексей'), findsOneWidget);
+    expect(find.text('Режиссёр'), findsOneWidget);
+    expect(find.text('Студия 1'), findsOneWidget);
+    await tester.drag(
+        find.byKey(const ValueKey('previews-1')), const Offset(-110, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Серия 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('Смотреть S01E02'), findsOneWidget);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -510));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(button), const Size.square(58));
+    expect(tester.getBottomRight(button), const Offset(304, 624));
+    expect(find.text('Смотреть S01E02'), findsNothing);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 1250));
+    await tester.pumpAndSettle();
+    expect(find.text('Смотреть S01E02'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
       'season change resets episode and honours non-contiguous episode numbers',
       (tester) async {
@@ -102,7 +206,10 @@ void main() {
       'series detail uses episode choice in watch button and blocks invalid input',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
-        home: MovieDetailScreen(movie: series, loadSeasons: (_) async => [])));
+        home: MovieDetailScreen(
+            movie: series,
+            loadDetails: (_) async => series,
+            loadSeasons: (_) async => [])));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Смотреть S01E01'), 250,
         scrollable: find.byType(Scrollable).first);
@@ -122,14 +229,7 @@ void main() {
                     .byWidgetPredicate((widget) => widget is ElevatedButton)))
             .onPressed,
         isNull);
-    expect(
-        tester
-            .widget<OutlinedButton>(find.ancestor(
-                of: find.text('Смотреть с репликами'),
-                matching: find
-                    .byWidgetPredicate((widget) => widget is OutlinedButton)))
-            .onPressed,
-        isNull);
+    expect(find.text('Плеер источника'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -143,50 +243,50 @@ void main() {
         releaseDate: '',
         voteAverage: 8,
         imdbId: 'tt123');
-    await tester
-        .pumpWidget(const MaterialApp(home: MovieDetailScreen(movie: film)));
+    await tester.pumpWidget(MaterialApp(
+        home: MovieDetailScreen(movie: film, loadDetails: (_) async => film)));
     await tester.pumpAndSettle();
     expect(find.byType(SeriesEpisodePicker), findsNothing);
-    expect(find.text('Смотреть фильм'), findsOneWidget);
+    expect(find.text('Смотреть'), findsOneWidget);
   });
 
-  testWidgets(
-      'late movie catalogue response cannot replace selected series tab',
+  testWidgets('catalog includes movies and series and filters by genre',
       (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final oldResponse = Completer<http.Response>();
-    final client = MockClient((request) async {
-      if (request.url.queryParameters['isSeries'] == 'true') {
-        return http.Response(
-            jsonEncode({
-              'docs': [
-                {
-                  'id': 1,
-                  'name': 'Current series',
-                  'isSeries': true,
-                  'poster': {'url': 'https://example.test/poster.jpg'},
-                  'externalId': {'imdb': 'tt123'}
-                },
-              ]
-            }),
-            200);
-      }
-      return oldResponse.future;
-    });
     await tester.pumpWidget(MaterialApp(
-        home: MovieCatalogScreen(
-            catalogService: KinopoiskService(client: client))));
-    await tester.pump();
-    await tester.tap(find.text('Сериалы'));
+        home: MovieCatalogScreen(catalogService: _CatalogFixture())));
     await tester.pumpAndSettle();
+    expect(find.text('Current movie'), findsOneWidget);
     expect(find.text('Current series'), findsOneWidget);
-    oldResponse.complete(http.Response(jsonEncode({'docs': []}), 200));
+
+    expect(find.byType(SearchBar), findsNothing);
+    await tester.tap(find.byTooltip('Поиск'));
     await tester.pumpAndSettle();
-    expect(find.text('Current series'), findsOneWidget);
+    expect(find.byType(SearchBar), findsOneWidget);
+
+    await tester.tap(find.text('Все жанры'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Драма').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Current movie'), findsOneWidget);
+    expect(find.text('Current series'), findsNothing);
+
+    await tester.tap(find.byTooltip('Закрыть поиск'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Драма'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Все жанры'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Movie 30'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Next page movie'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    client.close();
   });
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/io_client.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -14,42 +15,91 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 /// [isHls] — является ли основной поток HLS.
 class StreamResolution {
   final String url;
+  final String? audioUrl;
   final List<String> qualities;
   final bool isHls;
   final Map<String, String> qualityUrls;
 
   const StreamResolution({
     required this.url,
+    this.audioUrl,
     required this.qualities,
     required this.isHls,
     this.qualityUrls = const {},
   });
 }
 
+/// Prevent the library's internal retry loop from issuing more HTTP requests
+/// after a limit response. Only the current resolution owns this client.
+class PlaybackHttpClient extends YoutubeHttpClient {
+  PlaybackHttpClient(super.client, this.onLimited);
+  final void Function(Duration delay) onLimited;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await super.send(request);
+    final uri = response.request?.url ?? request.url;
+    if (response.statusCode == 429 ||
+        (uri.host.endsWith('.google.com') && uri.path.startsWith('/sorry/'))) {
+      final retry = response.headers['retry-after'];
+      var delay = const Duration(minutes: 15);
+      if (retry != null) {
+        try {
+          final seconds = int.tryParse(retry);
+          final requested = seconds == null
+              ? HttpDate.parse(retry).difference(DateTime.now())
+              : Duration(seconds: seconds);
+          if (requested > delay) delay = requested;
+        } catch (_) {}
+      }
+      onLimited(delay);
+      unawaited(response.stream.listen(null).cancel());
+      close();
+      throw const YouTubeLimited();
+    }
+    return response;
+  }
+}
+
+class YouTubeLimited implements Exception {
+  const YouTubeLimited();
+  @override
+  String toString() => 'YouTube временно ограничил загрузку видео.';
+}
+
 class StreamService {
-  StreamService._();
+  StreamService._() : _transport = null;
+  @visibleForTesting
+  StreamService.testing(http.Client Function() create) : _transport = create;
+  final http.Client Function()? _transport;
 
   static final StreamService _instance = StreamService._();
 
-  /// Singleton: клиент и кэш URL живут дольше одного экрана плеера.
+  /// The cache and cooldown are shared across player screens.
   factory StreamService() => _instance;
 
-  static YoutubeExplode? _yt;
+  final _pending = <String, Future<StreamResolution>>{};
+  DateTime? _blockedUntil;
+  bool get limited => _blockedUntil?.isAfter(DateTime.now()) ?? false;
 
-  static final Map<String, StreamResolution> _cache = {};
-  static final Map<String, DateTime> _cacheExpiry = {};
+  void invalidate(String videoId) {
+    bool matches(String key) => key == videoId || key.startsWith('${videoId}_');
+    _cache.removeWhere((key, _) => matches(key));
+    _cacheExpiry.removeWhere((key, _) => matches(key));
+  }
+
+  void _limit(Duration duration) {
+    final until = DateTime.now().add(duration);
+    if (_blockedUntil == null || until.isAfter(_blockedUntil!))
+      _blockedUntil = until;
+  }
+
+  final Map<String, StreamResolution> _cache = {};
+  final Map<String, DateTime> _cacheExpiry = {};
 
   static const int _cacheDurationMinutes = 30;
   static const Duration _perClientTimeout = Duration(seconds: 7);
   static const String _proxyPrefKey = 'youtube_proxy_url';
-
-  static const List<List<YoutubeApiClient>> _clientOrder = [
-    [YoutubeApiClient.android],
-    [YoutubeApiClient.mediaConnect],
-    [YoutubeApiClient.mweb],
-    [YoutubeApiClient.tv],
-    [YoutubeApiClient.androidVr],
-  ];
 
   static Future<void> setProxy(String? proxyUrl) async {
     final prefs = await SharedPreferences.getInstance();
@@ -66,45 +116,15 @@ class StreamService {
     return prefs.getString(_proxyPrefKey);
   }
 
-  Future<YoutubeExplode> _createClient() async {
-    final proxy = await getProxy();
-
-    if (proxy != null && proxy.isNotEmpty) {
-      debugPrint('StreamService: using proxy $proxy');
-
-      final httpClient = HttpClient()
-        ..findProxy = ((uri) => 'PROXY $proxy')
-        ..badCertificateCallback = ((cert, host, port) => true);
-
-      return YoutubeExplode(
-        YoutubeHttpClient(IOClient(httpClient)),
-      );
-    }
-
-    return YoutubeExplode();
-  }
-
-  Future<YoutubeExplode> _getClient() async {
-    return _yt ??= await _createClient();
-  }
-
   Future<void> recreateClient() async {
-    _yt?.close();
-    _yt = null;
-
     _cache.clear();
     _cacheExpiry.clear();
-
-    await _getClient();
   }
 
   /// Получает URL воспроизведения.
   ///
-  /// Если [quality] не задано, возвращается автоматический HLS-поток
-  /// либо лучший доступный muxed-поток.
-  ///
-  /// Если [quality] задано, возвращается muxed-поток, содержащий
-  /// одновременно видео и аудио.
+  /// Предпочитает HLS или поток со звуком. Для раздельных дорожек
+  /// возвращает ссылку на звук в [StreamResolution.audioUrl].
   Future<StreamResolution> resolve(
     String videoId, {
     String? quality,
@@ -112,9 +132,8 @@ class StreamService {
     final requestedQuality =
         quality == null || quality == 'Auto' ? null : quality;
 
-    final key = requestedQuality == null
-        ? videoId
-        : '${videoId}_$requestedQuality';
+    final key =
+        requestedQuality == null ? videoId : '${videoId}_$requestedQuality';
 
     final cached = _getValidCache(key);
 
@@ -123,13 +142,12 @@ class StreamService {
       return cached;
     }
 
-    // При первом resolve сохраняются URL всех доступных muxed-качеств.
+    // При первом resolve сохраняются URL всех доступных качеств.
     // Поэтому при переключении качества повторный запрос к YouTube
     // в большинстве случаев не требуется.
     if (requestedQuality != null) {
       final baseResolution = _getValidCache(videoId);
-      final cachedQualityUrl =
-          baseResolution?.qualityUrls[requestedQuality];
+      final cachedQualityUrl = baseResolution?.qualityUrls[requestedQuality];
 
       if (baseResolution != null && cachedQualityUrl != null) {
         debugPrint(
@@ -141,6 +159,7 @@ class StreamService {
           key,
           StreamResolution(
             url: cachedQualityUrl,
+            audioUrl: baseResolution.audioUrl,
             qualities: baseResolution.qualities,
             isHls: false,
             qualityUrls: baseResolution.qualityUrls,
@@ -149,62 +168,46 @@ class StreamService {
       }
     }
 
-    final client = await _getClient();
-
-    // Первые клиенты пробуем параллельно.
-    final fastResult = await _race(
-      _clientOrder.take(3).map(
-            (clients) => _tryClient(
-              client,
-              videoId,
-              clients,
-              requestedQuality,
-            ),
-          ),
-    );
-
-    if (fastResult != null) {
-      return _store(key, fastResult);
+    if (limited) throw const YouTubeLimited();
+    final pending = _pending[key];
+    if (pending != null) return pending;
+    final task = _resolveOnce(videoId, requestedQuality, key);
+    _pending[key] = task;
+    try {
+      return await task;
+    } finally {
+      _pending.remove(key);
     }
+  }
 
-    // Остальные клиенты — последовательно.
-    for (final clients in _clientOrder.skip(3)) {
+  Future<StreamResolution> _resolveOnce(
+      String videoId, String? quality, String key) async {
+    final proxy = await getProxy();
+    if (limited) throw const YouTubeLimited();
+    final client = YoutubeExplode(PlaybackHttpClient(
+        _transport?.call() ?? _createTransport(proxy), _limit));
+    try {
       final result = await _tryClient(
-        client,
-        videoId,
-        clients,
-        requestedQuality,
-      );
-
-      if (result != null) {
-        return _store(key, result);
-      }
+          client, videoId, [YoutubeApiClient.android], quality);
+      if (result != null) return _store(key, result);
+      throw Exception('Нет доступного потока для этого качества.');
+    } on RequestLimitExceededException {
+      _limit(const Duration(minutes: 15));
+      throw const YouTubeLimited();
+    } catch (_) {
+      if (limited) throw const YouTubeLimited();
+      rethrow;
+    } finally {
+      client.close();
     }
+  }
 
-    // Единственная повторная попытка с новым YoutubeExplode.
-    await recreateClient();
-
-    final retryResult = await _tryClient(
-      await _getClient(),
-      videoId,
-      _clientOrder.first,
-      requestedQuality,
-    );
-
-    if (retryResult != null) {
-      return _store(key, retryResult);
+  http.Client _createTransport(String? proxy) {
+    final httpClient = HttpClient();
+    if (proxy != null && proxy.isNotEmpty) {
+      httpClient.findProxy = (_) => 'PROXY $proxy';
     }
-
-    if (requestedQuality != null) {
-      throw Exception(
-        'Качество $requestedQuality недоступно для этого видео',
-      );
-    }
-
-    throw Exception(
-      'Не удалось получить поток. '
-      'Попробуйте сменить прокси или повторить позже.',
-    );
+    return IOClient(httpClient);
   }
 
   Future<String> getPlayableUrl(
@@ -234,112 +237,129 @@ class StreamService {
     List<YoutubeApiClient> clients,
     String? requestedQuality,
   ) async {
-    try {
-      final manifest = await client.videos.streams
-          .getManifest(
-            videoId,
-            ytClients: clients,
-          )
-          .timeout(_perClientTimeout);
+    final manifest = await client.videos.streams
+        .getManifest(
+          videoId,
+          ytClients: clients,
+          requireWatchPage: false,
+        )
+        .timeout(_perClientTimeout);
 
-      // Только muxed-потоки можно безопасно передать плееру одним URL:
-      // они содержат и видео, и аудио.
-      //
-      // videoOnly здесь намеренно не используется, потому что в таком
-      // потоке отсутствует звук.
-      final qualityUrls = <String, String>{};
+    final qualityUrls = <String, String>{};
 
-      for (final stream in manifest.muxed) {
-        final quality = '${stream.videoResolution.height}p';
+    for (final stream in manifest.muxed) {
+      final quality = '${stream.videoResolution.height}p';
 
-        final existingUrl = qualityUrls[quality];
+      final existingUrl = qualityUrls[quality];
 
-        if (existingUrl == null) {
-          qualityUrls[quality] = stream.url.toString();
+      if (existingUrl == null) {
+        qualityUrls[quality] = stream.url.toString();
+      }
+    }
+
+    // Some manifests only provide separate video and audio tracks.
+    String? audioUrl;
+    final hls = manifest.hls.whereType<HlsMuxedStreamInfo>().firstOrNull;
+    if (qualityUrls.isEmpty && hls == null) {
+      final audio = manifest.audioOnly.where(
+          (a) => a.fragments.isEmpty && (a.audioTrack?.audioIsDefault ?? true));
+      if (audio.isNotEmpty) {
+        audioUrl = audio.withHighestBitrate().url.toString();
+        for (final stream in manifest.videoOnly) {
+          if (stream.fragments.isNotEmpty || stream.videoResolution.height <= 0)
+            continue;
+          final label = '${stream.videoResolution.height}p';
+          if (!qualityUrls.containsKey(label) ||
+              stream.videoCodec.startsWith('avc1')) {
+            qualityUrls[label] = stream.url.toString();
+          }
         }
       }
+    }
 
-      final qualities = qualityUrls.keys.toList()
-        ..sort((a, b) {
-          final aHeight =
-              int.tryParse(a.replaceAll('p', '')) ?? 0;
-          final bHeight =
-              int.tryParse(b.replaceAll('p', '')) ?? 0;
+    final qualities = qualityUrls.keys.toList()
+      ..sort((a, b) {
+        final aHeight = int.tryParse(a.replaceAll('p', '')) ?? 0;
+        final bHeight = int.tryParse(b.replaceAll('p', '')) ?? 0;
 
-          return bHeight.compareTo(aHeight);
-        });
+        return bHeight.compareTo(aHeight);
+      });
 
-      // Ручное качество.
-      //
-      // В старой версии здесь сначала выбирался HLS. Из-за этого
-      // запрошенное качество игнорировалось, поскольку HLS URL обычно
-      // не содержит строки вида "360p" или "720p".
-      if (requestedQuality != null) {
-        final selectedUrl = qualityUrls[requestedQuality];
+    // Ручное качество.
+    //
+    // В старой версии здесь сначала выбирался HLS. Из-за этого
+    // запрошенное качество игнорировалось, поскольку HLS URL обычно
+    // не содержит строки вида "360p" или "720p".
+    if (requestedQuality != null) {
+      final selectedUrl = qualityUrls[requestedQuality];
 
-        if (selectedUrl == null) {
-          debugPrint(
-            'StreamService: ${clients.first} does not provide '
-            'muxed quality $requestedQuality',
-          );
-
-          return null;
-        }
-
+      if (selectedUrl == null) {
         debugPrint(
-          'StreamService: selected $requestedQuality '
-          'using ${clients.first}',
+          'StreamService: ${clients.first} does not provide '
+          'quality $requestedQuality',
         );
 
-        return StreamResolution(
-          url: selectedUrl,
-          qualities: qualities,
-          isHls: false,
-          qualityUrls: qualityUrls,
-        );
+        return null;
       }
 
-      // Auto: HLS может самостоятельно адаптировать качество.
-      if (manifest.hls.isNotEmpty) {
-        final hls = manifest.hls.first;
-
-        debugPrint(
-          'StreamService: selected HLS Auto using ${clients.first}',
-        );
-
-        return StreamResolution(
-          url: hls.url.toString(),
-          qualities: qualities,
-          isHls: true,
-          qualityUrls: qualityUrls,
-        );
-      }
-
-      // Если HLS нет, используем лучший muxed-поток.
-      if (manifest.muxed.isNotEmpty) {
-        final muxed = manifest.muxed.withHighestBitrate();
-
-        debugPrint(
-          'StreamService: selected highest muxed stream '
-          'using ${clients.first}',
-        );
-
-        return StreamResolution(
-          url: muxed.url.toString(),
-          qualities: qualities,
-          isHls: false,
-          qualityUrls: qualityUrls,
-        );
-      }
-
-      return null;
-    } catch (e) {
       debugPrint(
-        'StreamService: ✗ ${clients.first} — $e',
+        'StreamService: selected $requestedQuality '
+        'using ${clients.first}',
       );
 
-      return null;
+      return StreamResolution(
+        url: selectedUrl,
+        audioUrl: audioUrl,
+        qualities: qualities,
+        isHls: false,
+        qualityUrls: qualityUrls,
+      );
     }
+
+    // Auto: HLS может самостоятельно адаптировать качество.
+    if (hls != null) {
+      debugPrint(
+        'StreamService: selected HLS Auto using ${clients.first}',
+      );
+
+      return StreamResolution(
+        url: hls.url.toString(),
+        qualities: qualities,
+        isHls: true,
+        qualityUrls: qualityUrls,
+      );
+    }
+
+    // Если HLS нет, используем лучший muxed-поток.
+    if (manifest.muxed.isNotEmpty) {
+      final muxed = manifest.muxed.withHighestBitrate();
+
+      debugPrint(
+        'StreamService: selected highest muxed stream '
+        'using ${clients.first}',
+      );
+
+      return StreamResolution(
+        url: muxed.url.toString(),
+        qualities: qualities,
+        isHls: false,
+        qualityUrls: qualityUrls,
+      );
+    }
+
+    if (audioUrl != null && qualities.isNotEmpty) {
+      final auto = qualities.firstWhere(
+        (q) => int.parse(q.substring(0, q.length - 1)) <= 720,
+        orElse: () => qualities.last,
+      );
+      return StreamResolution(
+          url: qualityUrls[auto]!,
+          audioUrl: audioUrl,
+          qualities: qualities,
+          isHls: false,
+          qualityUrls: qualityUrls);
+    }
+    return null;
   }
 
   StreamResolution? _getValidCache(String key) {
@@ -359,46 +379,6 @@ class StreamService {
     return resolution;
   }
 
-  /// Возвращает первый успешный результат.
-  Future<StreamResolution?> _race(
-    Iterable<Future<StreamResolution?>> futures,
-  ) async {
-    final list = futures.toList();
-
-    if (list.isEmpty) {
-      return null;
-    }
-
-    final completer = Completer<StreamResolution?>();
-    var pending = list.length;
-
-    for (final future in list) {
-      future.then((result) {
-        if (result != null) {
-          if (!completer.isCompleted) {
-            completer.complete(result);
-          }
-
-          return;
-        }
-
-        pending--;
-
-        if (pending == 0 && !completer.isCompleted) {
-          completer.complete(null);
-        }
-      }).catchError((_) {
-        pending--;
-
-        if (pending == 0 && !completer.isCompleted) {
-          completer.complete(null);
-        }
-      });
-    }
-
-    return completer.future;
-  }
-
   StreamResolution _store(
     String key,
     StreamResolution resolution,
@@ -411,6 +391,6 @@ class StreamService {
     return resolution;
   }
 
-  /// Клиент общий для всего приложения, поэтому здесь не закрывается.
+  /// Each request closes its own transport in _resolveOnce.
   void dispose() {}
 }

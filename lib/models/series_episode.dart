@@ -34,11 +34,24 @@ class EpisodeSelection extends Equatable {
 }
 
 class SeriesEpisode {
-  const SeriesEpisode({required this.number, this.name = ''});
+  const SeriesEpisode(
+      {required this.number, this.name = '', this.previewUrl = ''});
   final int number;
   final String name;
+  final String previewUrl;
+  static String _preview(dynamic image) {
+    if (image is Map) {
+      final preview = image['previewUrl'];
+      image = preview is String && preview.trim().isNotEmpty
+          ? preview
+          : image['url'];
+    }
+    return image is String ? image.trim() : '';
+  }
+
   factory SeriesEpisode.fromJson(Map<String, dynamic> json) => SeriesEpisode(
         number: (json['number'] as num?)?.toInt() ?? 0,
+        previewUrl: _preview(json['still'] ?? json['frame'] ?? json['poster']),
         name: (json['name'] as String?)?.trim().isNotEmpty == true
             ? json['name'] as String
             : json['enName'] as String? ?? '',

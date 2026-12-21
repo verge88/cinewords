@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../../services/exercise_data.dart';
@@ -47,7 +48,8 @@ class _DictationScreenState extends State<DictationScreen> {
     await TtsService.speak(ExerciseData.dictationItems[_index].sentence);
   }
 
-  String _norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+  String _norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
   bool _isFilledCorrect(int i) =>
       _norm(_ctrl[i]?.text ?? '') == _norm(_words[i]);
@@ -69,32 +71,30 @@ class _DictationScreenState extends State<DictationScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    final correctCount =
-        _gapIndexes.where((i) => _isFilledCorrect(i)).length;
+    final correctCount = _gapIndexes.where((i) => _isFilledCorrect(i)).length;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Диктант с пробелами'),
-        actions: [
-          PopupMenuButton<int>(
-            tooltip: 'Сложность',
-            initialValue: _gapEvery,
-            icon: const Icon(Icons.tune_rounded),
-            onSelected: (v) {
-              setState(() {
-                _gapEvery = v;
-                for (final c in _ctrl.values) c.dispose();
-                _load();
-              });
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 7, child: Text('Легко (каждое 7-е)')),
-              PopupMenuItem(value: 5, child: Text('Средне (каждое 5-е)')),
-              PopupMenuItem(value: 3, child: Text('Сложно (каждое 3-е)')),
-            ],
-          ),
-        ],
-      ),
+    return PracticePage(
+      icon: Icons.headphones_rounded,
+      title: const Text('Диктант с пробелами'),
+      actions: [
+        PopupMenuButton<int>(
+          tooltip: 'Сложность',
+          initialValue: _gapEvery,
+          icon: const Icon(Icons.tune_rounded),
+          onSelected: (v) {
+            setState(() {
+              _gapEvery = v;
+              for (final c in _ctrl.values) c.dispose();
+              _load();
+            });
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 7, child: Text('Легко (каждое 7-е)')),
+            PopupMenuItem(value: 5, child: Text('Средне (каждое 5-е)')),
+            PopupMenuItem(value: 3, child: Text('Сложно (каждое 3-е)')),
+          ],
+        ),
+      ],
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -112,8 +112,7 @@ class _DictationScreenState extends State<DictationScreen> {
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerLow,
                   borderRadius: BorderRadius.circular(20),
-                  border:
-                      Border.all(color: cs.outlineVariant.withOpacity(0.3)),
+                  border: Border.all(color: cs.outlineVariant.withOpacity(0.3)),
                 ),
                 child: Wrap(
                   spacing: 8,
@@ -133,7 +132,6 @@ class _DictationScreenState extends State<DictationScreen> {
                   }),
                 ),
               ).animate(key: ValueKey(_index)).fadeIn(),
-
               if (_checked) ...[
                 const SizedBox(height: 16),
                 Text(
@@ -141,7 +139,7 @@ class _DictationScreenState extends State<DictationScreen> {
                   style: tt.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                       color: correctCount == _gapIndexes.length
-                          ? Colors.green
+                          ? cs.primary
                           : cs.onSurface),
                 ),
               ],
@@ -201,23 +199,25 @@ class _GapField extends StatelessWidget {
         target.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
     Color border = cs.outlineVariant;
-    if (showCheck) border = correct ? Colors.green : cs.error;
+    if (showCheck) border = correct ? cs.primary : cs.error;
 
     return SizedBox(
       width: (target.length * 12.0).clamp(70, 180),
       child: TextField(
         controller: controller,
         textAlign: TextAlign.center,
-        style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        style: tt.titleMedium?.copyWith(
+            color: showCheck && correct ? cs.onPrimary : cs.onSurface,
+            decoration:
+                showCheck && !correct ? TextDecoration.lineThrough : null,
+            fontWeight: FontWeight.w600),
         decoration: InputDecoration(
           isDense: true,
           contentPadding:
               const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
           filled: true,
           fillColor: showCheck
-              ? (correct
-                  ? Colors.green.withOpacity(0.08)
-                  : cs.error.withOpacity(0.08))
+              ? (correct ? cs.primary : cs.error.withOpacity(0.08))
               : cs.surfaceContainerHighest.withOpacity(0.3),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
@@ -230,7 +230,7 @@ class _GapField extends StatelessWidget {
           hintText: showCheck && !correct ? target : '...',
           hintStyle: TextStyle(
             color: showCheck && !correct
-                ? Colors.green
+                ? cs.primary
                 : cs.onSurfaceVariant.withOpacity(0.5),
             fontStyle: FontStyle.italic,
           ),

@@ -117,13 +117,12 @@ class SupabaseService {
     }
   }
 
-  static Future<List<VideoItem>> getFavoriteVideos() async {
+  static Future<List<VideoItem>> getFavoriteVideos({List<String>? videoIds}) async {
     final userId = SupabaseConfig.userId;
     if (userId == null) return [];
 
     try {
-      // 1. Get IDs first
-      final ids = await getFavoriteIds();
+      final ids = videoIds ?? await getFavoriteIds();
       if (ids.isEmpty) return [];
 
       // 2. Fetch full video details for those IDs

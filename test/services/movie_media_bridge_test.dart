@@ -13,6 +13,29 @@ Map<String, dynamic> state(String id,
     };
 
 void main() {
+  test('quality waits for the selected mode on the same video', () async {
+    final bridge = MovieMediaBridge(onState: (_) {});
+    for (final choice in ['720p', null]) {
+      final report = {
+        ...state('film'),
+        'qualities': ['360p', '720p']
+      };
+      bridge.report(report);
+      var completed = false;
+      final result = bridge.send('quality',
+          parameters: {'value': choice}).whenComplete(() => completed = true);
+      final command = bridge.report(report)!;
+      bridge.acknowledge(
+          {'id': command['id'], 'mediaId': 'film', 'success': true});
+      bridge.report({...report, 'quality': null, 'autoSelected': false});
+      bridge.report({...report, 'quality': '360p'});
+      await Future<void>.delayed(Duration.zero);
+      expect(completed, false);
+      bridge.report(
+          {...report, 'quality': choice, 'autoSelected': choice == null});
+      expect(await result, true);
+    }
+  });
   test(
       'commands reach the film, not an advertising frame; acknowledgement is required',
       () async {

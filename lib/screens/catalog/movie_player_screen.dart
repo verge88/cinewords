@@ -10,11 +10,13 @@ import 'vidsrc_player_screen.dart';
 class MoviePlayerScreen extends StatefulWidget {
   final Movie movie;
   final EpisodeSelection? episode;
+  final bool useSource;
 
   const MoviePlayerScreen({
     super.key,
     required this.movie,
     this.episode,
+    this.useSource = false,
   });
 
   @override
@@ -33,7 +35,7 @@ class _MoviePlayerScreenState extends State<MoviePlayerScreen> {
 
     // Для Archive.org нужен прямой URL, поэтому сначала
     // резолвим информацию о потоке.
-    if (widget.movie.archiveId != null) {
+    if (!widget.useSource && widget.movie.archiveId != null) {
       _resolveArchiveVideo();
     }
   }
@@ -95,13 +97,10 @@ class _MoviePlayerScreenState extends State<MoviePlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Обычные фильмы:
-    // VidSpark отвечает за воспроизведение,
-    // CineWords загружает и синхронизирует реплики.
-    if (widget.movie.archiveId == null) {
+    if (widget.useSource || widget.movie.archiveId == null) {
       return VidsrcPlayerScreen(
         movie: widget.movie,
-        showReplicas: true,
+        showReplicas: !widget.useSource,
         initialEpisode: widget.episode,
       );
     }
@@ -114,15 +113,15 @@ class _MoviePlayerScreenState extends State<MoviePlayerScreen> {
           title: Text(widget.movie.title),
         ),
         body: Center(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.error_outline_rounded,
+                Icon(
+                  Icons.videocam_off_outlined,
                   size: 48,
-                  color: Colors.grey,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -130,7 +129,7 @@ class _MoviePlayerScreenState extends State<MoviePlayerScreen> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
-                ElevatedButton.icon(
+                FilledButton.icon(
                   onPressed: () {
                     setState(() {
                       _error = null;
@@ -156,7 +155,11 @@ class _MoviePlayerScreenState extends State<MoviePlayerScreen> {
           title: Text(widget.movie.title),
         ),
         body: const Center(
-          child: CircularProgressIndicator(),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            CircularProgressIndicator.adaptive(),
+            SizedBox(height: 18),
+            Text('Подготовка видео…')
+          ]),
         ),
       );
     }

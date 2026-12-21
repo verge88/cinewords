@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'package:cached_network_image/cached_network_image.dart';
+import '../../widgets/catalog_thumbnail.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import 'package:shimmer/shimmer.dart';
 import '../../models/movie.dart';
+import '../../models/movie_page.dart';
+import '../../widgets/tab_chrome.dart';
 import '../../services/kinopoisk_service.dart';
+import '../../services/cinemeta_service.dart';
 import '../../services/archive_org_service.dart';
 import 'movie_detail_screen.dart';
 import 'searxng_video_tab.dart';
@@ -18,8 +19,6 @@ import 'searxng_video_tab.dart';
 /// в отдельный виджет [SearxngVideoTab].
 enum CatalogSource { kinopoisk, archive, searxng }
 
-enum CatalogMediaType { movies, series }
-
 class MovieCatalogScreen extends StatefulWidget {
   const MovieCatalogScreen({super.key, this.catalogService});
   final KinopoiskService? catalogService;
@@ -32,12 +31,19 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
   late final KinopoiskService _kinopoisk;
   final ArchiveOrgService _archive = ArchiveOrgService();
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  final ScrollController _scrollController = ScrollController();
   CatalogSource _source = CatalogSource.kinopoisk;
-  CatalogMediaType _mediaType = CatalogMediaType.movies;
+  String? _selectedGenre;
+  bool _isSearchOpen = false;
   int _requestGeneration = 0;
   List<Movie> _movies = [];
   bool _isLoading = true;
+  bool _isLoadingMore = false;
+  bool _hasMore = true;
+  int _page = 1;
   String? _error;
+  String? _loadMoreError;
 
   // Debounce поискового ввода фильмов.
   Timer? _searchDebounce;
@@ -66,20 +72,23 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
     });
   }
 
-  Future<List<Movie>> _trending() => _source == CatalogSource.kinopoisk
-      ? _kinopoisk.getTrendingMovies(
-          series: _mediaType == CatalogMediaType.series)
-      : _archive.getTrendingMovies();
-
-  Future<List<Movie>> _search(String q) => _source == CatalogSource.kinopoisk
-      ? _kinopoisk.searchMovies(q,
-          series: _mediaType == CatalogMediaType.series)
-      : _archive.searchMovies(q);
+  Future<MoviePage> _fetchPage(int page, String query) {
+    if (_source == CatalogSource.kinopoisk) {
+      final primary = query.isEmpty
+          ? _kinopoisk.getTrendingMoviesPage(page: page)
+          : _kinopoisk.searchMoviesPage(query, page: page);
+      return page == 1 ? CinemetaService.supplement(primary, query) : primary;
+    }
+    return query.isEmpty
+        ? _archive.getTrendingMoviesPage(page: page)
+        : _archive.searchMoviesPage(query, page: page);
+  }
 
   @override
   void initState() {
     super.initState();
     _kinopoisk = widget.catalogService ?? KinopoiskService();
+    _scrollController.addListener(_onScroll);
     _loadTrending();
   }
 
@@ -90,13 +99,18 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
 
     setState(() {
       _isLoading = true;
+      _isLoadingMore = false;
+      _hasMore = true;
+      _page = 1;
+      _loadMoreError = null;
       _error = null;
     });
     try {
-      final movies = await _trending();
+      final result = await _fetchPage(1, '');
       if (mounted && generation == _requestGeneration) {
         setState(() {
-          _movies = movies;
+          _movies = result.movies;
+          _hasMore = result.hasMore;
           _isLoading = false;
         });
       }
@@ -118,13 +132,18 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
     final generation = ++_requestGeneration;
     setState(() {
       _isLoading = true;
+      _isLoadingMore = false;
+      _hasMore = true;
+      _page = 1;
+      _loadMoreError = null;
       _error = null;
     });
     try {
-      final movies = await _search(query);
+      final result = await _fetchPage(1, query);
       if (mounted && generation == _requestGeneration) {
         setState(() {
-          _movies = movies;
+          _movies = result.movies;
+          _hasMore = result.hasMore;
           _isLoading = false;
         });
       }
@@ -133,6 +152,51 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
         setState(() {
           _error = e.toString();
           _isLoading = false;
+        });
+      }
+    }
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients || _isLoading || _isLoadingMore) return;
+    if (_scrollController.position.extentAfter < 600) {
+      unawaited(_loadMore());
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_isLoading || _isLoadingMore || !_hasMore || _isSearxng) return;
+    final generation = _requestGeneration;
+    final nextPage = _page + 1;
+    final query = _lastSearchQuery;
+    setState(() {
+      _isLoadingMore = true;
+      _loadMoreError = null;
+    });
+    try {
+      final result = await _fetchPage(nextPage, query);
+      if (!mounted || generation != _requestGeneration) return;
+      final seenIds = _movies.map((movie) => movie.id).toSet();
+      final external = _movies
+          .where((m) => m.id < 0)
+          .map((m) => m.imdbId)
+          .whereType<String>()
+          .toSet();
+      setState(() {
+        _movies = [
+          ..._movies,
+          ...result.movies.where((movie) =>
+              seenIds.add(movie.id) && !external.contains(movie.imdbId)),
+        ];
+        _page = nextPage;
+        _hasMore = result.hasMore;
+        _isLoadingMore = false;
+      });
+    } catch (e) {
+      if (mounted && generation == _requestGeneration) {
+        setState(() {
+          _loadMoreError = e.toString();
+          _isLoadingMore = false;
         });
       }
     }
@@ -150,6 +214,8 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
       _source = next;
       _searchController.clear();
       _lastSearchQuery = '';
+      _selectedGenre = null;
+      _isSearchOpen = false;
     });
 
     if (next == CatalogSource.searxng) {
@@ -165,152 +231,226 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
     _loadTrending();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Фильмы и сериалы'),
-        bottom: PreferredSize(
-          // Без поисковой строки каталога панель ниже.
-          preferredSize: Size.fromHeight(_isSearxng
-              ? 56
-              : _source == CatalogSource.kinopoisk
-                  ? 176
-                  : 120),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-            child: Column(
-              children: [
-                SegmentedButton<CatalogSource>(
-                  segments: const [
-                    ButtonSegment(
-                      value: CatalogSource.kinopoisk,
-                      label: Text('Kinopoisk'),
-                      icon: Icon(Icons.movie_filter_outlined),
-                    ),
-                    ButtonSegment(
-                      value: CatalogSource.archive,
-                      label: Text('Archive.org'),
-                      icon: Icon(Icons.public),
-                    ),
-                    ButtonSegment(
-                      value: CatalogSource.searxng,
-                      label: Text('Видео'),
-                      icon: Icon(Icons.video_library_outlined),
-                    ),
-                  ],
-                  selected: {_source},
-                  onSelectionChanged: _onSourceChanged,
-                ),
-                if (_source == CatalogSource.kinopoisk) ...[
-                  const SizedBox(height: 8),
-                  SegmentedButton<CatalogMediaType>(
-                    segments: const [
-                      ButtonSegment(
-                          value: CatalogMediaType.movies,
-                          icon: Icon(Icons.movie_outlined),
-                          label: Text('Фильмы')),
-                      ButtonSegment(
-                          value: CatalogMediaType.series,
-                          icon: Icon(Icons.tv_rounded),
-                          label: Text('Сериалы')),
-                    ],
-                    selected: {_mediaType},
-                    onSelectionChanged: (selection) {
-                      if (selection.first == _mediaType) return;
-                      _searchDebounce?.cancel();
-                      setState(() => _mediaType = selection.first);
-                      final query = _searchController.text.trim();
-                      if (query.isEmpty) {
-                        _loadTrending();
-                      } else {
-                        _searchMovies(query);
-                      }
-                    },
-                  ),
-                ],
-                if (!_isSearxng) ...[
-                  const SizedBox(height: 8),
-                  SearchBar(
-                    controller: _searchController,
-                    hintText: _source == CatalogSource.kinopoisk &&
-                            _mediaType == CatalogMediaType.series
-                        ? 'Найти сериал…'
-                        : 'Найти фильм…',
-                    onChanged: _onSearchChanged,
-                    onSubmitted: (q) {
-                      _searchDebounce?.cancel();
-                      final trimmed = q.trim();
-                      if (trimmed.isEmpty || trimmed == _lastSearchQuery) {
-                        return;
-                      }
-                      _lastSearchQuery = trimmed;
-                      _searchMovies(trimmed);
-                    },
-                    leading: const Icon(Icons.search),
-                    trailing: [
-                      if (_searchController.text.isNotEmpty)
-                        IconButton(
-                          icon: const Icon(Icons.clear),
-                          onPressed: () {
-                            _searchDebounce?.cancel();
-                            _searchController.clear();
-                            _lastSearchQuery = '';
-                            _loadTrending();
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
+  Future<void> _showGenreFilter() async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final genre in _genres)
+              ListTile(
+                title: Text(genre.isEmpty ? 'Все жанры' : genre),
+                trailing: (_selectedGenre ?? '') == genre
+                    ? const Icon(Icons.check_rounded)
+                    : null,
+                onTap: () => Navigator.pop(context, genre),
+              ),
+          ],
         ),
       ),
+    );
+    if (selected != null && mounted) {
+      setState(() => _selectedGenre = selected.isEmpty ? null : selected);
+    }
+  }
+
+  void _toggleSearch() {
+    if (_isSearchOpen) {
+      _searchDebounce?.cancel();
+      _searchFocus.unfocus();
+      _searchController.clear();
+      _lastSearchQuery = '';
+      setState(() => _isSearchOpen = false);
+      _loadTrending();
+      return;
+    }
+    setState(() => _isSearchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomNavigationVisible = BottomNavigationScope.visibleOf(context);
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final fabBottomPadding = bottomNavigationVisible
+        ? TabNavigation.mobileBarContentHeight +
+            (bottomInset < 8 ? 8 : bottomInset)
+        : 0.0;
+    final movies = _selectedGenre == null || _source != CatalogSource.kinopoisk
+        ? _movies
+        : _movies
+            .where((movie) => movie.info.genres.any((genre) =>
+                genre.toLowerCase() == _selectedGenre!.toLowerCase()))
+            .toList();
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: 72,
+        titleSpacing: 20,
+        flexibleSpace: const FrostedHeader(),
+        title: TabHeading(_isSearxng ? 'Поиск видео' : 'Кинотека'),
+        actions: [
+          PopupMenuButton<CatalogSource>(
+              tooltip: 'Источник каталога',
+              initialValue: _source,
+              onSelected: (source) => _onSourceChanged({source}),
+              itemBuilder: (_) => [
+                    for (final entry in _sources.entries)
+                      CheckedPopupMenuItem(
+                          value: entry.key,
+                          checked: entry.key == _source,
+                          child: Text(entry.value))
+                  ],
+              child: Chip(
+                  label: Text(_sources[_source]!,
+                      style: Theme.of(context).textTheme.labelMedium),
+                  avatar: const Icon(Icons.expand_more_rounded, size: 18))),
+          const SizedBox(width: 16),
+        ],
+        bottom: _isSearxng ||
+                (_source != CatalogSource.kinopoisk && !_isSearchOpen)
+            ? null
+            : PreferredSize(
+                preferredSize: Size.fromHeight(
+                    _source == CatalogSource.kinopoisk
+                        ? (_isSearchOpen ? 118 : 58)
+                        : (_isSearchOpen ? 64 : 0)),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_source == CatalogSource.kinopoisk)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: ActionChip(
+                            avatar:
+                                const Icon(Icons.filter_list_rounded, size: 18),
+                            label: Text(_selectedGenre ?? 'Все жанры'),
+                            onPressed: _showGenreFilter,
+                          ),
+                        ),
+                      if (_isSearchOpen) ...[
+                        if (_source == CatalogSource.kinopoisk)
+                          const SizedBox(height: 2),
+                        SearchBar(
+                          constraints: const BoxConstraints(
+                              minHeight: 50, maxHeight: 50),
+                          elevation: const WidgetStatePropertyAll(0),
+                          controller: _searchController,
+                          focusNode: _searchFocus,
+                          hintText: 'Найти фильм или сериал…',
+                          onChanged: _onSearchChanged,
+                          onSubmitted: (q) {
+                            _searchDebounce?.cancel();
+                            final trimmed = q.trim();
+                            if (trimmed.isEmpty ||
+                                trimmed == _lastSearchQuery) {
+                              return;
+                            }
+                            _lastSearchQuery = trimmed;
+                            _searchMovies(trimmed);
+                          },
+                          leading: const Icon(Icons.search),
+                          trailing: [
+                            if (_searchController.text.isNotEmpty)
+                              IconButton(
+                                icon: const Icon(Icons.clear),
+                                onPressed: () {
+                                  _searchDebounce?.cancel();
+                                  _searchController.clear();
+                                  _lastSearchQuery = '';
+                                  _loadTrending();
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+      ),
+      floatingActionButton: _isSearxng
+          ? null
+          : AnimatedPadding(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.only(bottom: fabBottomPadding),
+              child: FloatingActionButton(
+                onPressed: _toggleSearch,
+                tooltip: _isSearchOpen ? 'Закрыть поиск' : 'Поиск',
+                child: Icon(
+                    _isSearchOpen ? Icons.close_rounded : Icons.search_rounded),
+              ),
+            ),
       body: _isSearxng
           ? const SearxngVideoTab()
           : _isLoading
-              ? _buildShimmerGrid()
+              ? _buildLoadingGrid()
               : _error != null
                   ? _buildError()
-                  : _movies.isEmpty
+                  : movies.isEmpty
                       ? _buildEmpty()
                       : GridView.builder(
+                          controller: _scrollController,
                           padding: const EdgeInsets.all(16),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
-                            childAspectRatio: 0.7,
-                            mainAxisSpacing: 16,
-                            crossAxisSpacing: 16,
-                          ),
-                          itemCount: _movies.length,
+                          gridDelegate: _grid,
+                          itemCount: movies.length +
+                              (_isLoadingMore || _loadMoreError != null
+                                  ? 1
+                                  : 0),
                           itemBuilder: (context, index) {
-                            final movie = _movies[index];
+                            if (index >= movies.length) {
+                              return _buildLoadMoreFooter();
+                            }
+                            final movie = movies[index];
                             return _MovieCard(movie: movie);
                           },
                         ),
     );
   }
 
-  Widget _buildShimmerGrid() {
+  static const _sources = {
+    CatalogSource.kinopoisk: 'Kinopoisk',
+    CatalogSource.archive: 'Archive.org',
+    CatalogSource.searxng: 'Видео'
+  };
+  static const _genres = [
+    '',
+    'Боевик',
+    'Драма',
+    'Комедия',
+    'Триллер',
+    'Фантастика',
+    'Приключения',
+    'Мелодрама',
+    'Криминал',
+    'Детектив',
+    'Ужасы',
+    'Фэнтези',
+    'Мультфильм',
+    'Документальный',
+    'Семейный',
+  ];
+  static const _grid = SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: 235,
+      childAspectRatio: .66,
+      mainAxisSpacing: 16,
+      crossAxisSpacing: 12);
+
+  Widget _buildLoadingGrid() {
     return GridView.builder(
       padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        childAspectRatio: 0.7,
-        mainAxisSpacing: 16,
-        crossAxisSpacing: 16,
-      ),
+      gridDelegate: _grid,
       itemCount: 6,
-      itemBuilder: (context, index) => Shimmer.fromColors(
-        baseColor: Colors.grey[300]!,
-        highlightColor: Colors.grey[100]!,
-        child: Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-          ),
+      itemBuilder: (context, index) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
         ),
       ),
     );
@@ -327,7 +467,7 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
           const SizedBox(height: 16),
           ElevatedButton(
             onPressed: _loadTrending,
-            child: const Text('Retry'),
+            child: const Text('Повторить'),
           ),
         ],
       ),
@@ -336,19 +476,46 @@ class _MovieCatalogScreenState extends State<MovieCatalogScreen> {
 
   Widget _buildEmpty() {
     return Center(
-      child: Text(_source == CatalogSource.kinopoisk &&
-              _mediaType == CatalogMediaType.series
-          ? 'Сериалы не найдены'
-          : 'Фильмы не найдены'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_selectedGenre == null
+              ? 'Ничего не найдено'
+              : 'В жанре «$_selectedGenre» ничего не найдено'),
+          if (_hasMore)
+            TextButton(
+              onPressed: () => unawaited(_loadMore()),
+              child: const Text('Загрузить ещё'),
+            ),
+        ],
+      ),
     );
+  }
+
+  Widget _buildLoadMoreFooter() {
+    final error = _loadMoreError;
+    if (error != null) {
+      return Center(
+        child: IconButton(
+          tooltip: 'Не удалось загрузить. Повторить',
+          onPressed: () => unawaited(_loadMore()),
+          icon: const Icon(Icons.refresh_rounded),
+        ),
+      );
+    }
+    return const Center(child: CircularProgressIndicator());
   }
 
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
     if (widget.catalogService == null) _kinopoisk.dispose();
     _archive.dispose();
     _searchController.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 }
@@ -360,6 +527,10 @@ class _MovieCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final placeholder = ColoredBox(
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        child: Icon(movie.isSeries ? Icons.tv_rounded : Icons.movie_outlined,
+            size: 38, color: Theme.of(context).colorScheme.outline));
     return InkWell(
       onTap: () {
         Navigator.push(
@@ -378,58 +549,73 @@ class _MovieCard extends StatelessWidget {
             children: [
               // Постер — кэшируется на диске, без повторных загрузок.
               if (movie.posterUrl.isNotEmpty)
-                CachedNetworkImage(
-                  imageUrl: movie.posterUrl,
-                  fit: BoxFit.cover,
-                  fadeInDuration: const Duration(milliseconds: 200),
-                  placeholder: (_, __) => Container(color: Colors.grey[900]),
-                  errorWidget: (_, __, ___) =>
-                      Container(color: Colors.grey[900]),
+                CatalogThumbnail(
+                  url: movie.posterUrl,
+                  poster: true,
+                  placeholder: placeholder,
                 )
               else
-                Container(color: Colors.grey[900]),
+                placeholder,
 
-              // Градиент для читаемости заголовка.
-              if (movie.isSeries)
-                const Positioned(
-                    top: 8,
-                    left: 8,
-                    child: Chip(
-                        label: Text('Сериал'),
-                        visualDensity: VisualDensity.compact)),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withValues(alpha: 0.8),
-                    ],
-                  ),
-                ),
-              ),
-
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Align(
-                  alignment: Alignment.bottomLeft,
-                  child: Text(
-                    movie.title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
+              const DecoratedBox(
+                  decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Color(0xF2000000)],
+                          stops: [.35, 1]))),
+              if (movie.voteAverage > 0)
+                Positioned(
+                    top: 10,
+                    left: 10,
+                    child: DecoratedBox(
+                        decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: .77),
+                            borderRadius: BorderRadius.circular(10)),
+                        child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 5),
+                            child: Row(children: [
+                              const Icon(Icons.star_rounded,
+                                  size: 14, color: Colors.white),
+                              const SizedBox(width: 4),
+                              Text(movie.voteAverage.toStringAsFixed(1),
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700)),
+                            ])))),
+              Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 13,
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(movie.title,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                height: 1.15),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 5),
+                        Text(
+                            [
+                              if (movie.releaseDate.isNotEmpty)
+                                movie.releaseDate.split('-').first,
+                              movie.isSeries ? 'Сериал' : 'Фильм'
+                            ].join('  ·  '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 12)),
+                      ])),
             ],
           ),
         ),
       ),
-    ).animate().fadeIn().scale();
+    );
   }
 }

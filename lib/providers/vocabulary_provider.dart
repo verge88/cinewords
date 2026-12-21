@@ -2,6 +2,32 @@ import 'package:flutter/material.dart';
 import '../models/word_card.dart';
 import '../services/supabase_service.dart';
 
+/// Built once per vocabulary snapshot, on first opening the corresponding tab.
+class VocabularyGroups {
+  VocabularyGroups(this.all) {
+    for (final card in all) {
+      switch (card.status) {
+        case 'new':
+          fresh.add(card);
+        case 'review':
+          reviewCount++;
+          learning.add(card);
+        case 'learning':
+          learning.add(card);
+        case 'mastered':
+          mastered.add(card);
+      }
+    }
+  }
+
+  final List<WordCard> all;
+  final fresh = <WordCard>[];
+  final learning = <WordCard>[];
+  final mastered = <WordCard>[];
+  int reviewCount = 0;
+  int get learningCount => learning.length - reviewCount;
+}
+
 class VocabularyProvider extends ChangeNotifier {
   List<WordCard> _allWords = [];
   List<WordCard> _reviewQueue = [];
@@ -16,6 +42,11 @@ class VocabularyProvider extends ChangeNotifier {
   int _masteredCount = 0;
   List<WordCard> _wordsOnly = const [];
   List<WordCard> _phrasesOnly = const [];
+
+  VocabularyGroups? _words;
+  VocabularyGroups? _phrases;
+  VocabularyGroups get wordGroups => _words ??= VocabularyGroups(wordsOnly);
+  VocabularyGroups get phraseGroups => _phrases ??= VocabularyGroups(phrasesOnly);
 
   List<WordCard> get allWords => _allWords;
   List<WordCard> get wordsOnly => _wordsOnly;
@@ -63,6 +94,7 @@ class VocabularyProvider extends ChangeNotifier {
     _learningCount = l;
     _reviewCount = r;
     _masteredCount = m;
+    _words = _phrases = null;
     _wordsOnly = words;
     _phrasesOnly = phrases;
   }
@@ -131,7 +163,7 @@ class VocabularyProvider extends ChangeNotifier {
     String type = 'word',
   }) async {
     try {
-      final card = await SupabaseService.addWord(
+      await SupabaseService.addWord(
         word: word,
         translation: translation,
         phonetic: phonetic,

@@ -64,7 +64,21 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope-400.ttf
+          weight: 400
+        - asset: assets/fonts/Manrope-500.ttf
+          weight: 500
+        - asset: assets/fonts/Manrope-600.ttf
+          weight: 600
+        - asset: assets/fonts/Manrope-700.ttf
+          weight: 700
+        - asset: assets/fonts/Manrope-800.ttf
+          weight: 800
   assets:
+    - assets/fonts/OFL.txt
     - assets/images/
     - assets/animations/
 
@@ -75,13 +89,14 @@ flutter_launcher_icons:
   image_path: "assets/images/app_icon.png"
 
   # Адаптивная иконка Android.
-  adaptive_icon_background: "#111318"
+  adaptive_icon_background: "#141414"
   adaptive_icon_foreground: "assets/images/app_icon_foreground.png"
+  adaptive_icon_monochrome: "assets/images/app_icon_foreground.png"
   adaptive_icon_foreground_inset: 18
 
   # Убирает прозрачность, которая запрещена для обычной iOS-иконки.
   remove_alpha_ios: true
-  background_color_ios: "#111318"
+  background_color_ios: "#141414"
 
   min_sdk_android: 21
 
@@ -91,11 +106,11 @@ flutter_native_splash:
   web: false
 
   # Обычный светлый splash.
-  color: "#111318"
+  color: "#141414"
   image: "assets/images/splash_logo.png"
 
   # Splash при включённой тёмной теме устройства.
-  color_dark: "#111318"
+  color_dark: "#141414"
   image_dark: "assets/images/splash_logo.png"
 
   android_gravity: center
@@ -104,10 +119,10 @@ flutter_native_splash:
 
   # Android 12 и новее используют отдельную систему splash screen.
   android_12:
-    color: "#111318"
+    color: "#141414"
     image: "assets/images/splash_logo.png"
-    icon_background_color: "#111318"
+    icon_background_color: "#141414"
 
-    color_dark: "#111318"
+    color_dark: "#141414"
     image_dark: "assets/images/splash_logo.png"
-    icon_background_color_dark: "#111318"
+    icon_background_color_dark: "#141414"

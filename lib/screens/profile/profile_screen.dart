@@ -8,9 +8,10 @@ import '../../models/user_progress.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/locale_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../providers/movie_player_preference.dart';
 import '../../providers/vocabulary_provider.dart';
 import '../../services/supabase_service.dart';
-import '../../widgets/progress_ring.dart';
+import '../../widgets/tab_chrome.dart';
 import '../../widgets/stats_bento.dart';
 import '../catalog/favorites_screen.dart';
 
@@ -59,25 +60,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Scaffold(
       body: CustomScrollView(
         slivers: [
-          SliverAppBar.medium(
-            title: Text(s.profileTitle, style: tt.headlineMedium),
+          SliverAppBar(
+            toolbarHeight: 72,
+            titleSpacing: 20,
+            flexibleSpace: const FrostedHeader(),
+            title: TabHeading(s.profileTitle),
           ),
           SliverPadding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
                 Card(
-                  color: cs.primaryContainer,
+                  color: cs.surface,
+                  shape: const RoundedRectangleBorder(),
                   child: Padding(
-                    padding: const EdgeInsets.all(24),
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                     child: Row(
                       children: [
                         CircleAvatar(
-                          radius: 36,
+                          radius: 34,
                           backgroundColor: cs.primary,
                           child: Text(
                             auth.displayName.isNotEmpty
-                                ? auth.displayName[0].toUpperCase()
+                                ? auth.displayName.characters.first
+                                    .toUpperCase()
                                 : '?',
                             style: tt.headlineMedium?.copyWith(
                               color: cs.onPrimary,
@@ -95,20 +102,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     ? s.defaultUserName
                                     : auth.displayName,
                                 style: tt.titleLarge?.copyWith(
-                                  color: cs.onPrimaryContainer,
+                                  color: cs.onSurface,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                auth.user?.email ?? '',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: tt.bodyMedium?.copyWith(
-                                  color: cs.onPrimaryContainer
-                                      .withValues(alpha: 0.72),
+                              if (auth.user?.email?.isNotEmpty ?? false) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  auth.user?.email ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.bodyMedium?.copyWith(
+                                    color: cs.onSurface.withValues(alpha: 0.72),
+                                  ),
                                 ),
-                              ),
+                              ],
                               const SizedBox(height: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -116,8 +124,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   vertical: 5,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: cs.onPrimaryContainer
-                                      .withValues(alpha: 0.10),
+                                  color: cs.onSurface.withValues(alpha: 0.10),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
@@ -125,9 +132,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           ?.toString()
                                           .replaceAll('_', ' ')
                                           .toUpperCase() ??
-                                      'INTERMEDIATE',
+                                      '—',
                                   style: tt.labelSmall?.copyWith(
-                                    color: cs.onPrimaryContainer,
+                                    color: cs.onSurface,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -152,112 +159,108 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       .fadeIn()
                       .slideY(begin: 0.1),
                 const SizedBox(height: 24),
-                Text(s.dailyGoalTitle, style: tt.titleLarge)
-                    .animate(delay: 300.ms)
-                    .fadeIn(),
-                const SizedBox(height: 12),
                 Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Row(
-                      children: [
-                        ProgressRing(
-                          progress: _progress.dailyProgressPercent,
-                          size: 72,
-                          strokeWidth: 7,
-                          color: cs.primary,
-                          backgroundColor: cs.primary.withValues(alpha: 0.13),
-                          child: Text(
-                            '${(_progress.dailyProgressPercent * 100).round()}%',
-                            style: tt.labelLarge?.copyWith(
-                              color: cs.primary,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 20),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${_progress.todayMinutes} / ${_progress.dailyGoalMinutes} ${s.minutesShort}',
-                                style: tt.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                s.wordsAddedToday(_progress.todayWords),
-                                style: tt.bodyMedium?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                              Text(
-                                s.wordsReviewedToday(_progress.todayReviewed),
-                                style: tt.bodyMedium?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ).animate(delay: 350.ms).fadeIn(),
-                const SizedBox(height: 32),
+                    child: InkWell(
+                        onTap: () => _showGoalDialog(context),
+                        borderRadius: BorderRadius.circular(24),
+                        child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(children: [
+                                    Expanded(
+                                        child: Text(s.dailyGoalTitle,
+                                            style: tt.titleMedium)),
+                                    Icon(Icons.edit_outlined,
+                                        size: 18, color: cs.onSurfaceVariant),
+                                  ]),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                      '${_progress.todayMinutes} / ${_progress.dailyGoalMinutes} ${s.minutesShort}   ·   ${(_progress.dailyProgressPercent * 100).round()}%',
+                                      style: tt.titleMedium),
+                                  const SizedBox(height: 10),
+                                  LinearProgressIndicator(
+                                      value: _progress.dailyProgressPercent,
+                                      minHeight: 7,
+                                      borderRadius: BorderRadius.circular(8),
+                                      backgroundColor:
+                                          cs.surfaceContainerHighest),
+                                  const SizedBox(height: 12),
+                                  Wrap(spacing: 16, runSpacing: 6, children: [
+                                    Text(
+                                        s.wordsAddedToday(_progress.todayWords),
+                                        style: tt.bodySmall),
+                                    Text(
+                                        s.wordsReviewedToday(
+                                            _progress.todayReviewed),
+                                        style: tt.bodySmall),
+                                  ]),
+                                ])))),
+                const SizedBox(height: 28),
                 Text(s.settingsTitle, style: tt.titleLarge)
                     .animate(delay: 400.ms)
                     .fadeIn(),
                 const SizedBox(height: 12),
-                _SettingsTile(
-                  icon: Icons.translate_rounded,
-                  title: s.nativeLanguage,
-                  subtitle: s.nativeLanguageValue,
-                  onTap: () {},
-                ),
-                Consumer<LocaleProvider>(
-                  builder: (context, localeProvider, _) => _SettingsTile(
-                    icon: Icons.language_rounded,
-                    title: s.interfaceLanguage,
-                    subtitle: s.languageName(localeProvider.language),
-                    onTap: () => _showLanguageDialog(context),
-                  ),
-                ),
-                _SettingsTile(
-                  icon: Icons.timer_outlined,
-                  title: s.dailyGoalTitle,
-                  subtitle: s.dailyGoalSubtitle(_progress.dailyGoalMinutes),
-                  onTap: () => _showGoalDialog(context),
-                ),
-                _SettingsTile(
-                  icon: Icons.favorite_rounded,
-                  title: s.favorites,
-                  subtitle: s.savedVideos,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const FavoritesScreen()),
-                  ),
-                ),
-                Consumer<ThemeProvider>(
-                  builder: (context, themeProvider, _) => _SettingsTile(
-                    icon: Icons.brightness_6_outlined,
-                    title: s.appearanceMode,
-                    subtitle: s.themeModeLabel(themeProvider.themeMode),
-                    onTap: () => _showAppearanceDialog(context),
-                  ),
-                ),
-                Consumer<ThemeProvider>(
-                  builder: (context, themeProvider, _) => _SettingsTile(
-                    icon: Icons.palette_outlined,
-                    title: s.colorScheme,
-                    subtitle: themeProvider.isMonochrome
-                        ? s.colorSchemeDisabledMonochrome
-                        : s.paletteLabel(themeProvider.colorPalette),
-                    onTap: () => _showPaletteDialog(context),
-                  ),
-                ),
+                Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(children: [
+                      _SettingsTile(
+                        icon: Icons.translate_rounded,
+                        title: s.nativeLanguage,
+                        subtitle: s.nativeLanguageValue,
+                        onTap: () {},
+                      ),
+                      Consumer<LocaleProvider>(
+                        builder: (context, localeProvider, _) => _SettingsTile(
+                          icon: Icons.language_rounded,
+                          title: s.interfaceLanguage,
+                          subtitle: s.languageName(localeProvider.language),
+                          onTap: () => _showLanguageDialog(context),
+                        ),
+                      ),
+                      _SettingsTile(
+                        icon: Icons.timer_outlined,
+                        title: s.dailyGoalTitle,
+                        subtitle:
+                            s.dailyGoalSubtitle(_progress.dailyGoalMinutes),
+                        onTap: () => _showGoalDialog(context),
+                      ),
+                      _SettingsTile(
+                        icon: Icons.favorite_rounded,
+                        title: s.favorites,
+                        subtitle: s.savedVideos,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const FavoritesScreen()),
+                        ),
+                      ),
+                    ])),
+                const SizedBox(height: 12),
+                Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(children: [
+                      const MoviePlayerSetting(),
+                      Consumer<ThemeProvider>(
+                        builder: (context, themeProvider, _) => _SettingsTile(
+                          icon: Icons.brightness_6_outlined,
+                          title: s.appearanceMode,
+                          subtitle: s.themeModeLabel(themeProvider.themeMode),
+                          onTap: () => _showAppearanceDialog(context),
+                        ),
+                      ),
+                      Consumer<ThemeProvider>(
+                        builder: (context, themeProvider, _) => _SettingsTile(
+                          icon: Icons.palette_outlined,
+                          title: s.colorScheme,
+                          subtitle: themeProvider.isMonochrome
+                              ? s.colorSchemeDisabledMonochrome
+                              : s.paletteLabel(themeProvider.colorPalette),
+                          onTap: () => _showPaletteDialog(context),
+                        ),
+                      ),
+                    ])),
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
                   onPressed: () async {
@@ -556,29 +559,74 @@ class _SettingsTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        leading: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: cs.primaryContainer,
-            borderRadius: BorderRadius.circular(14),
+    return ListTile(
+      leading: Icon(icon, color: cs.onSurface, size: 22),
+      title: Text(title, style: Theme.of(context).textTheme.titleSmall),
+      subtitle: Text(subtitle,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: cs.onSurfaceVariant)),
+      trailing: Icon(Icons.chevron_right_rounded, size: 20, color: cs.outline),
+      onTap: onTap,
+    );
+  }
+}
+
+class MoviePlayerSetting extends StatelessWidget {
+  const MoviePlayerSetting({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final preference = context.watch<MoviePlayerPreference>();
+    final en = Localizations.localeOf(context).languageCode == 'en';
+    final title = en ? 'Movie and series player' : 'Плеер фильмов и сериалов';
+    final source = en ? 'Source player' : 'Плеер источника';
+    return _SettingsTile(
+      icon: Icons.smart_display_outlined,
+      title: title,
+      subtitle: preference.useSource ? source : 'CineWords',
+      onTap: () async {
+        final selected = await showModalBottomSheet<bool>(
+          context: context,
+          showDragHandle: true,
+          useSafeArea: true,
+          builder: (sheet) => SafeArea(
+            child: ListView(shrinkWrap: true, children: [
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child:
+                      Text(title, style: Theme.of(sheet).textTheme.titleLarge)),
+              for (final external in [false, true])
+                ListTile(
+                  leading:
+                      Icon(external ? Icons.public : Icons.play_circle_outline),
+                  title: Text(external ? source : 'CineWords'),
+                  subtitle: Text(external
+                      ? (en
+                          ? 'Original controls and subtitles'
+                          : 'Управление и субтитры самого источника')
+                      : (en
+                          ? 'Interactive lines, translation and replay'
+                          : 'Интерактивные реплики, перевод и повтор')),
+                  selected: external == preference.useSource,
+                  trailing: external == preference.useSource
+                      ? const Icon(Icons.check_circle)
+                      : null,
+                  onTap: () => Navigator.pop(sheet, external),
+                ),
+            ]),
           ),
-          child: Icon(icon, color: cs.onPrimaryContainer, size: 21),
-        ),
-        title: Text(title),
-        subtitle: Text(subtitle),
-        trailing: Icon(
-          Icons.chevron_right_rounded,
-          color: cs.onSurfaceVariant,
-        ),
-        onTap: onTap,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-        ),
-      ),
+        );
+        if (selected == null || !context.mounted) return;
+        final saved = await preference.setUseSource(selected);
+        if (!saved && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(en
+                  ? 'Could not save player choice'
+                  : 'Не удалось сохранить выбор плеера')));
+        }
+      },
     );
   }
 }

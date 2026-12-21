@@ -1,20 +1,85 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+// Android applicationId and iOS bundle identifier. The local wrapper supplies
+// the app's origin as the Referer for the official YouTube iframe.
+const youtubeAppOrigin = 'https://com.example.cinewords';
+
+String youtubePlayerHtml(String id,
+    {bool autoPlay = true,
+    bool controls = true,
+    Duration initialPosition = Duration.zero}) {
+  if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id)) {
+    throw ArgumentError.value(id, 'videoId');
+  }
+  return '''
+<!doctype html><html><head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body,#player{margin:0;width:100%;height:100%;background:black;border:0;overflow:hidden}</style>
+</head><body><div id="player"></div>
+<script>
+var player, ready=false, failure=null, timer;
+const resumeSeconds=${initialPosition.inMilliseconds / 1000};
+let lastTime,lastState,lastDuration;
+function report(){
+  if(!window.flutter_inappwebview?.callHandler) return;
+  if(failure!==null){
+    window.flutter_inappwebview.callHandler('ytError',failure);
+    clearInterval(timer);
+    return;
+  }
+  if(!ready) return;
+  const time=player.getCurrentTime()||0, duration=player.getDuration()||0, state=player.getPlayerState();
+  if(time===lastTime && duration===lastDuration && state===lastState) return;
+  lastTime=time; lastDuration=duration; lastState=state;
+  window.flutter_inappwebview.callHandler('ytState',time,duration,state);
+}
+function onYouTubeIframeAPIReady(){
+  player=new YT.Player('player',{
+    videoId:${jsonEncode(id)},width:'100%',height:'100%',
+    playerVars:{origin:'$youtubeAppOrigin',playsinline:1,controls:${controls ? 1 : 0},autoplay:${autoPlay ? 1 : 0},fs:1},
+    events:{
+      onReady:function(){
+        ready=true;
+        if(resumeSeconds>0){
+          player.seekTo(resumeSeconds,true);
+          if(${autoPlay ? 1 : 0}) player.playVideo();
+          else player.pauseVideo();
+          return;
+        }
+        report();
+      },
+      onStateChange:report,
+      onError:function(event){failure=event.data;report();}
+    }
+  });
+}
+timer=setInterval(report,100);
+window.addEventListener('pagehide',()=>clearInterval(timer));
+</script><script src="https://www.youtube.com/iframe_api"></script></body></html>
+''';
+}
 
 class YouTubePlayerWidget extends StatefulWidget {
   final String videoId;
   final bool autoPlay;
+  final Duration initialPosition;
   final bool showControls;
   final double playbackRate;
   final ValueChanged<Duration>? onPositionChanged;
   final ValueChanged<bool>? onPlayingChanged;
   final ValueChanged<Duration>? onDurationChanged;
+  final VoidCallback onOpenExternal;
 
   const YouTubePlayerWidget({
     super.key,
     required this.videoId,
+    required this.onOpenExternal,
     this.autoPlay = true,
+    this.initialPosition = Duration.zero,
     this.showControls = true,
     this.playbackRate = 1.0,
     this.onPositionChanged,
@@ -27,238 +92,158 @@ class YouTubePlayerWidget extends StatefulWidget {
 }
 
 class YouTubePlayerWidgetState extends State<YouTubePlayerWidget> {
-  InAppWebViewController? _webController;
-  Timer? _positionTimer;
-  bool _isReady = false;
-  bool _hasError = false;
-  String? _errorMessage;
-
-  // Стандартный Chrome Mobile User-Agent (без "wv" — иначе YouTube
-  // определяет WebView и блокирует embed с ошибкой 150/153).
-  static const _userAgent =
-      'Mozilla/5.0 (Linux; Android 13; Pixel 7) '
-      'AppleWebKit/537.36 (KHTML, like Gecko) '
-      'Chrome/120.0.6099.230 Mobile Safari/537.36';
+  InAppWebViewController? _controller;
+  Timer? _timeout;
+  String? _error;
+  bool _ready = false;
+  bool? _playing;
 
   @override
   void didUpdateWidget(covariant YouTubePlayerWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.playbackRate != widget.playbackRate) {
+    if (oldWidget.playbackRate != widget.playbackRate && _ready)
       setPlaybackRate(widget.playbackRate);
+  }
+
+  Future<void> _command(String code) async {
+    if (!_ready) return;
+    try {
+      await _controller?.evaluateJavascript(
+          source: 'if(window.ready){player.$code;}');
+    } catch (_) {
+      if (mounted) _fail('Плеер недоступен');
     }
-    if (oldWidget.videoId != widget.videoId) {
-      loadVideo(widget.videoId);
-    }
   }
 
-  String _buildEmbedUrl(String videoId) {
-    final autoPlay = widget.autoPlay ? 1 : 0;
-    final controls = widget.showControls ? 1 : 0;
-    return 'https://www.youtube.com/embed/$videoId'
-        '?autoplay=$autoPlay'
-        '&controls=$controls'
-        '&modestbranding=1'
-        '&rel=0'
-        '&playsinline=1'
-        '&enablejsapi=1'
-        '&cc_load_policy=0'
-        '&iv_load_policy=3'
-        '&fs=0'
-        '&origin=https://www.youtube.com';
+  Future<void> seekTo(double seconds) => _command('seekTo($seconds,true)');
+  Future<void> play() => _command('playVideo()');
+  Future<void> pause() => _command('pauseVideo()');
+  Future<void> setPlaybackRate(double rate) =>
+      _command('setPlaybackRate($rate)');
+
+  void _fail(String message) {
+    if (!mounted || _error != null) return;
+    _timeout?.cancel();
+    _controller = null;
+    _ready = false;
+    _playing = false;
+    widget.onPlayingChanged?.call(false);
+    setState(() => _error = message);
   }
 
-  void _startPositionTracking() {
-    _positionTimer?.cancel();
-    _positionTimer =
-        Timer.periodic(const Duration(milliseconds: 250), (_) async {
-      if (_webController == null || !_isReady) return;
-      try {
-        final result = await _webController!.evaluateJavascript(
-          source: 'document.querySelector("video")?.currentTime ?? 0;',
-        );
-        if (result != null && result != 'null' && result != '') {
-          final seconds = double.tryParse(result.toString());
-          if (seconds != null && seconds > 0) {
-            widget.onPositionChanged?.call(
-              Duration(milliseconds: (seconds * 1000).round()),
-            );
-          }
-        }
-      } catch (_) {}
-    });
-  }
-
-  Future<void> _injectTrackingScripts() async {
-    await _webController?.evaluateJavascript(source: '''
-      (function() {
-        var attempts = 0;
-        function setup() {
-          var v = document.querySelector('video');
-          if (!v) {
-            attempts++;
-            if (attempts < 30) setTimeout(setup, 500);
-            return;
-          }
-          v.addEventListener('playing', function() {
-            window.flutter_inappwebview.callHandler('onPlayState', true);
+  void _attach(InAppWebViewController controller) {
+    if (!mounted) return;
+    _controller = controller;
+    _timeout?.cancel();
+    _timeout =
+        Timer(const Duration(seconds: 20), () => _fail('YouTube не отвечает'));
+    controller.addJavaScriptHandler(
+        handlerName: 'ytError',
+        callback: (args) {
+          if (!mounted || controller != _controller) return null;
+          final code = args.isEmpty ? null : args.first;
+          _fail(switch (code) {
+            101 || 150 => 'Автор запретил просмотр на других сайтах.',
+            100 => 'Видео удалено или доступ ограничен.',
+            _ => 'Не удалось запустить плеер YouTube (код $code).',
           });
-          v.addEventListener('pause', function() {
-            window.flutter_inappwebview.callHandler('onPlayState', false);
-          });
-          v.addEventListener('durationchange', function() {
-            if (v.duration && !isNaN(v.duration)) {
-              window.flutter_inappwebview.callHandler('onDuration', v.duration);
-            }
-          });
-          if (v.duration && !isNaN(v.duration)) {
-            window.flutter_inappwebview.callHandler('onDuration', v.duration);
+          return null;
+        });
+    controller.addJavaScriptHandler(
+        handlerName: 'ytState',
+        callback: (args) {
+          if (!mounted || controller != _controller || args.length != 3)
+            return null;
+          final position = args[0], duration = args[1], state = args[2];
+          if (position is! num ||
+              duration is! num ||
+              state is! num ||
+              !position.isFinite ||
+              !duration.isFinite ||
+              position < 0 ||
+              duration < 0) return null;
+          if (!_ready) {
+            _ready = true;
+            _timeout?.cancel();
+            if (widget.playbackRate != 1) setPlaybackRate(widget.playbackRate);
           }
-        }
-        setup();
-      })();
-    ''');
-  }
-
-  // ──── Public API ────
-
-  Future<void> seekTo(double seconds) async {
-    await _webController?.evaluateJavascript(
-      source:
-          'var v = document.querySelector("video"); if(v) v.currentTime = $seconds;',
-    );
-  }
-
-  Future<void> play() async {
-    await _webController?.evaluateJavascript(
-      source: 'var v = document.querySelector("video"); if(v) v.play();',
-    );
-  }
-
-  Future<void> pause() async {
-    await _webController?.evaluateJavascript(
-      source: 'var v = document.querySelector("video"); if(v) v.pause();',
-    );
-  }
-
-  Future<void> setPlaybackRate(double rate) async {
-    await _webController?.evaluateJavascript(
-      source:
-          'var v = document.querySelector("video"); if(v) v.playbackRate = $rate;',
-    );
-  }
-
-  Future<void> loadVideo(String videoId) async {
-    _isReady = false;
-    _hasError = false;
-    _errorMessage = null;
-    _positionTimer?.cancel();
-    if (mounted) setState(() {});
-    await _webController?.loadUrl(
-      urlRequest: URLRequest(url: WebUri(_buildEmbedUrl(videoId))),
-    );
+          widget.onPositionChanged
+              ?.call(Duration(milliseconds: (position * 1000).round()));
+          widget.onDurationChanged
+              ?.call(Duration(milliseconds: (duration * 1000).round()));
+          if (_playing != (state == 1)) {
+            _playing = state == 1;
+            widget.onPlayingChanged?.call(_playing!);
+          }
+          return null;
+        });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_hasError) {
-      return Container(
-        color: Colors.black,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline, color: Colors.white70, size: 48),
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage ?? 'Video playback error',
-                style: const TextStyle(color: Colors.white70),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: () => loadVideo(widget.videoId),
-                icon: const Icon(Icons.refresh),
-                label: const Text('Retry'),
-              ),
-            ],
-          ),
-        ),
-      );
+    if (_error != null) {
+      return ColoredBox(
+          color: Colors.black,
+          child: Center(
+              child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(_error!,
+                        style: const TextStyle(color: Colors.white),
+                        textAlign: TextAlign.center),
+                    const SizedBox(height: 8),
+                    Wrap(alignment: WrapAlignment.center, children: [
+                      TextButton(
+                          onPressed: () => setState(() => _error = null),
+                          style: TextButton.styleFrom(
+                              foregroundColor: Colors.white),
+                          child: const Text('Повторить')),
+                      FilledButton(
+                          onPressed: widget.onOpenExternal,
+                          child: const Text('Открыть в YouTube')),
+                    ])
+                  ]))));
     }
-
     return InAppWebView(
-      initialUrlRequest: URLRequest(
-        url: WebUri(_buildEmbedUrl(widget.videoId)),
-      ),
+      initialData: InAppWebViewInitialData(
+          data: youtubePlayerHtml(widget.videoId,
+              initialPosition: widget.initialPosition,
+              autoPlay: widget.autoPlay,
+              controls: widget.showControls),
+          baseUrl: WebUri('$youtubeAppOrigin/'),
+          mimeType: 'text/html',
+          encoding: 'utf-8'),
       initialSettings: InAppWebViewSettings(
-        mediaPlaybackRequiresUserGesture: false,
-        allowsInlineMediaPlayback: true,
-        javaScriptEnabled: true,
-        useHybridComposition: true,
-        iframeAllowFullscreen: true,
-        transparentBackground: true,
-        mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
-        domStorageEnabled: true,
-        thirdPartyCookiesEnabled: true,
-        // КРИТИЧНО: стандартный User-Agent Chrome, без "wv".
-        // YouTube блокирует embed в Android WebView (ошибка 150/153),
-        // если видит "wv" в User-Agent.
-        userAgent: _userAgent,
-      ),
-      onWebViewCreated: (controller) {
-        _webController = controller;
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onPlayState',
-          callback: (args) {
-            if (args.isNotEmpty) {
-              widget.onPlayingChanged?.call(args[0] == true);
-            }
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onDuration',
-          callback: (args) {
-            if (args.isNotEmpty) {
-              final duration = double.tryParse(args[0].toString()) ?? 0;
-              widget.onDurationChanged?.call(
-                Duration(milliseconds: (duration * 1000).round()),
-              );
-            }
-          },
-        );
-      },
-      onLoadStop: (controller, url) async {
-        debugPrint('[YT Player] Page loaded: $url');
-        _isReady = true;
-        _startPositionTracking();
-        await _injectTrackingScripts();
-        if (widget.playbackRate != 1.0) {
-          setPlaybackRate(widget.playbackRate);
+          javaScriptEnabled: true,
+          allowsInlineMediaPlayback: true,
+          mediaPlaybackRequiresUserGesture: false,
+          domStorageEnabled: true,
+          iframeAllowFullscreen: true,
+          useShouldOverrideUrlLoading: true),
+      onWebViewCreated: _attach,
+      shouldOverrideUrlLoading: (_, action) async {
+        final url = action.request.url;
+        if (action.isForMainFrame == true &&
+            url?.scheme != 'about' &&
+            url?.scheme != 'data' &&
+            (url?.scheme != 'https' || url?.host != 'com.example.cinewords')) {
+          if (url?.host == 'www.youtube.com' || url?.host == 'm.youtube.com')
+            widget.onOpenExternal();
+          return NavigationActionPolicy.CANCEL;
         }
+        return NavigationActionPolicy.ALLOW;
       },
-      onConsoleMessage: (controller, consoleMessage) {
-        debugPrint('[YT WebView Console] ${consoleMessage.message}');
-      },
-      onReceivedError: (controller, request, error) {
-        debugPrint(
-            '[YT Player] Load error: ${request.url} — ${error.description}');
-        if (request.url.toString().contains('youtube.com/embed')) {
-          if (mounted) {
-            setState(() {
-              _hasError = true;
-              _errorMessage = error.description;
-            });
-          }
-        }
+      onReceivedError: (c, req, error) {
+        if (c == _controller && req.isForMainFrame == true)
+          _fail('Не удалось подключиться к YouTube.');
       },
     );
   }
 
   @override
   void dispose() {
-    _positionTimer?.cancel();
+    _timeout?.cancel();
+    _controller = null;
     super.dispose();
   }
 }

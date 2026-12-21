@@ -13,6 +13,8 @@ abstract class MovieStreamProvider {
   Future<MovieStream?> fetchStream({
     required int tmdbId,
     String? imdbId,
+    int? season,
+    int? episode,
   });
 }
 

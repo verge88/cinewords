@@ -7,7 +7,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:provider/provider.dart';
-import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import '../../widgets/player/following_replica_list.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/subtitle_line.dart';
@@ -16,6 +16,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/video_provider.dart';
 import '../../providers/vocabulary_provider.dart';
 import '../../services/movie_stream_service.dart';
+import '../../widgets/player/player_glass.dart';
 import '../../services/picture_in_picture_service.dart';
 import '../../services/stream_service.dart';
 import '../../services/supabase_service.dart';
@@ -23,7 +24,9 @@ import '../../services/tts_service.dart';
 import '../../widgets/dual_subtitles_widget.dart' show TappableSubtitleText;
 import '../../widgets/player/custom_video_controls.dart';
 import '../../widgets/player/player_settings_sheet.dart';
+import '../../widgets/player/player_video_layout.dart';
 import '../../widgets/word_tap_overlay.dart';
+import '../../widgets/youtube_player_widget.dart';
 
 /// Высота, которую «съедает» плавающая таблетка управления снизу.
 /// Контент под плеером получает такой же нижний паддинг, чтобы таблетка
@@ -49,6 +52,172 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   final List<StreamSubscription<dynamic>> _subs = [];
 
+  final _youtubeKey = GlobalKey<YouTubePlayerWidgetState>();
+  bool _embedded = false;
+  double? _videoAspectRatio;
+  Duration _embedDuration = Duration.zero;
+  bool get _canEmbed =>
+      widget.video.sourceType == 'youtube' &&
+      RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(widget.video.youtubeId) &&
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
+  Duration get _position => _embedded ? _pp.position : _player.state.position;
+  bool get _playing => _embedded ? _pp.isPlaying : _player.state.playing;
+
+  void _seek(Duration target) {
+    _pendingResume = null;
+    _pp.updatePosition(target);
+    if (_embedded) {
+      _youtubeKey.currentState?.seekTo(target.inMilliseconds / 1000);
+    } else {
+      _player.seek(target);
+    }
+  }
+
+  void _playOrPause() {
+    if (!_embedded) {
+      _player.playOrPause();
+    } else if (_pp.isPlaying) {
+      _youtubeKey.currentState?.pause();
+    } else {
+      _youtubeKey.currentState?.play();
+    }
+  }
+
+  void _setPlaying(bool playing) {
+    if (!mounted) return;
+    if (playing) {
+      _watchStopwatch.start();
+    } else {
+      _watchStopwatch.stop();
+    }
+    _pp.setPlaying(playing);
+    unawaited(
+        PictureInPictureService.setAutoEnterEnabled(playing && !_embedded));
+  }
+
+  Duration _embedStart = Duration.zero;
+  bool _embedAutoplay = true;
+  bool _switching = false;
+  bool _tracksStarted = false;
+  Timer? _errorGrace;
+  int _mediaEpoch = 0;
+  Duration? _pendingResume;
+  bool _pendingPlay = true;
+  String? _currentAudioUrl;
+
+  void _startTracks(VideoItem video) {
+    if (_tracksStarted) return;
+    _tracksStarted = true;
+    unawaited(_pp.loadVideo(video, cacheOnly: _streamService.limited));
+  }
+
+  void _useEmbed({bool automatic = false, Duration? resume, bool? play}) {
+    if (!mounted || _embedded || _changingQuality.value) return;
+    _mediaEpoch++;
+    _errorGrace?.cancel();
+    _errorGrace = null;
+    _embedStart = resume ?? _pendingResume ?? _pp.position;
+    _embedAutoplay =
+        play ?? (_pendingResume != null ? _pendingPlay : _loading || _playing);
+    _pendingResume = null;
+    setState(() {
+      _embedded = true;
+      _switching = false;
+      _loading = false;
+      _error = null;
+    });
+    unawaited(_player.stop());
+    _setPlaying(false);
+    _pp.setAvailableQualities(const []);
+    _pp.setSelectedQuality(null);
+    _startTracks(widget.video);
+    _pp.updatePosition(_embedStart);
+    if (automatic) _explainFallback();
+  }
+
+  void _explainFallback() {
+    final message = _streamService.limited
+        ? 'YouTube временно ограничил прямое воспроизведение. Попробуйте CineWords позже.'
+        : 'Прямой поток недоступен. Видео открыто в плеере YouTube.';
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _openMedia(Media media, String? audioUrl, bool play) async {
+    final epoch = _mediaEpoch;
+    bool current() => mounted && !_embedded && epoch == _mediaEpoch;
+    await _player.open(media, play: play && audioUrl == null);
+    if (!current()) return;
+    if (audioUrl != null) {
+      // mpv can attach an external track only after opening the video.
+      if (_player.state.duration == Duration.zero) {
+        await _player.stream.duration
+            .firstWhere((d) => d > Duration.zero)
+            .timeout(const Duration(seconds: 10));
+      }
+      if (!current()) return;
+      await _player.setAudioTrack(AudioTrack.uri(audioUrl));
+      if (play && current()) await _player.play();
+    }
+    if (current() && _player.state.rate != _pp.playbackSpeed) {
+      await _player.setRate(_pp.playbackSpeed);
+    }
+  }
+
+  Future<void> _switchToNative() async {
+    if (!_embedded || _switching) return;
+    final epoch = ++_mediaEpoch;
+    setState(() => _switching = true);
+    Duration? resume;
+    bool? play;
+    try {
+      // Keep the iframe playing until we actually have a native stream.
+      final resolution = await _streamService.resolve(widget.video.youtubeId);
+      if (!mounted || !_embedded) return;
+      resume = _pp.position;
+      play = _playing;
+      await _youtubeKey.currentState?.pause();
+      if (!mounted) return;
+      _pendingResume = resume;
+      _pendingPlay = play;
+      setState(() {
+        _embedded = false;
+        _loading = true;
+      });
+      _setPlaying(false);
+      _pp.setAvailableQualities(resolution.qualities);
+      await _openMedia(
+          Media(resolution.url, start: resume), resolution.audioUrl, play);
+      if (!mounted || _embedded || epoch != _mediaEpoch) return;
+      _currentMediaUrl = resolution.url;
+      _currentAudioUrl = resolution.audioUrl;
+      _currentMediaHeaders = null;
+      _pp.setSelectedQuality(null);
+      setState(() => _loading = false);
+      if (_pp.englishSubs.isEmpty &&
+          !_pp.isLoadingSubs &&
+          !_streamService.limited) {
+        _tracksStarted = false;
+        _startTracks(widget.video);
+        _pp.updatePosition(resume);
+        _pp.setPlaying(_player.state.playing);
+      }
+    } catch (error) {
+      if (!mounted || epoch != _mediaEpoch) return;
+      if (!_embedded) {
+        _streamService.invalidate(widget.video.youtubeId);
+        _useEmbed(resume: resume, play: play);
+      }
+      _explainFallback();
+    } finally {
+      if (mounted && epoch == _mediaEpoch) setState(() => _switching = false);
+    }
+  }
+
   bool _loading = true;
   bool _isExtracting = false;
   String? _error;
@@ -59,6 +228,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final ValueNotifier<bool> _changingQuality = ValueNotifier<bool>(false);
 
   int _qualityRequestId = 0;
+  String? _movieMaster;
+  Map<String, String> _movieLevels = {};
 
   /// Открыт ли собственный полноэкранный роут (защита от двойного push).
   bool _fullscreenRouteOpen = false;
@@ -67,9 +238,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Map<String, String>? _currentMediaHeaders;
 
   final Stopwatch _watchStopwatch = Stopwatch();
-
-  ItemScrollController? _itemScrollController;
-  SubtitleLine? _lastScrolledLine;
 
   @override
   void initState() {
@@ -84,32 +252,62 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _player = Player();
     _videoController = VideoController(_player);
 
+    _subs.add(_player.stream.videoParams.listen(_updateVideoAspectRatio));
     _subs.add(_player.stream.position.listen((pos) {
-      if (mounted) _pp.updatePosition(pos);
+      if (!mounted || _embedded) return;
+      if (_pendingResume != null) {
+        // Opening a new stream can briefly report zero before Media.start.
+        if (pos == Duration.zero && _pendingResume! > Duration.zero) return;
+        _pendingResume = null;
+      }
+      _pp.updatePosition(pos);
     }));
 
     _subs.add(_player.stream.playing.listen((playing) {
-      if (!mounted) return;
-      if (playing) {
-        _watchStopwatch.start();
-      } else {
-        _watchStopwatch.stop();
-      }
-      _pp.setPlaying(playing);
-      unawaited(PictureInPictureService.setAutoEnterEnabled(playing));
+      if (!_embedded) _setPlaying(playing);
     }));
 
     _subs.add(_player.stream.error.listen((error) {
+      if (_embedded) return;
       debugPrint('[Player] Error: $error');
 
       // При смене media source backend может временно отправить ошибку
       // старого потока. Не переводим весь экран в состояние ошибки.
       if (mounted && error.isNotEmpty && !_changingQuality.value) {
-        setState(() => _error = 'Playback error: $error');
+        if (_canEmbed && !_fullscreenRouteOpen) {
+          // A recoverable decoder warning should not replace a working player.
+          final position = _player.state.position;
+          _errorGrace ??= Timer(const Duration(milliseconds: 850), () {
+            _errorGrace = null;
+            if (!mounted ||
+                _embedded ||
+                _fullscreenRouteOpen ||
+                _changingQuality.value ||
+                _player.state.position != position) {
+              return;
+            }
+            _streamService.invalidate(widget.video.youtubeId);
+            _useEmbed(
+                automatic: true,
+                play: _pendingResume != null ? _pendingPlay : true);
+          });
+        } else {
+          setState(() => _error = 'Playback error: $error');
+        }
       }
     }));
 
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  void _updateVideoAspectRatio(VideoParams params) {
+    final width = params.dw ?? params.w;
+    final height = params.dh ?? params.h;
+    final ratio = params.aspect ??
+        (width != null && height != null && height > 0 ? width / height : null);
+    if (!mounted || ratio == null || !ratio.isFinite || ratio <= 0) return;
+    if (((_videoAspectRatio ?? 0) - ratio).abs() < 0.001) return;
+    setState(() => _videoAspectRatio = ratio);
   }
 
   @override
@@ -117,7 +315,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     unawaited(PictureInPictureService.setAutoEnterEnabled(false));
     _watchStopwatch.stop();
     final durationSec = _watchStopwatch.elapsed.inSeconds;
-    final posMs = _player.state.position.inMilliseconds;
+    final posMs = _position.inMilliseconds;
     if (durationSec > 10) {
       SupabaseService.updateWatchProgress(widget.video.id, posMs, durationSec)
           .catchError((_) {});
@@ -126,6 +324,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    _errorGrace?.cancel();
     _changingQuality.dispose();
     _player.dispose();
     _streamService.dispose();
@@ -136,12 +335,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _load() async {
     if (!mounted) return;
+    final epoch = ++_mediaEpoch;
+    _pendingResume = null;
+    _errorGrace?.cancel();
+    _errorGrace = null;
 
     setState(() {
+      _embedded = false;
       _loading = true;
       _error = null;
+      _videoAspectRatio = null;
     });
 
+    String? audioUrl;
     try {
       String url;
       Map<String, String>? headers;
@@ -179,13 +385,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
         url = stream.url;
         headers = stream.headers;
 
-        _pp.setAvailableQualities(
-          stream.qualities
-              .map((quality) => quality.quality)
-              .where((quality) => quality != 'Auto')
-              .toSet()
-              .toList(),
-        );
+        _movieMaster = stream.url;
+        _movieLevels = {
+          for (final level in stream.qualities)
+            if (level.quality.isNotEmpty &&
+                level.quality.toLowerCase() != 'auto')
+              level.quality: level.url
+        };
+        _pp.setAvailableQualities(_movieLevels.keys.toList());
 
         final enSubtitle = stream.subtitleFor('en');
         final ruSubtitle = stream.subtitleFor('ru');
@@ -215,21 +422,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         );
 
         url = resolution.url;
+        audioUrl = resolution.audioUrl;
       }
 
       // Субтитры загружаются параллельно.
-      _pp.loadVideo(effectiveVideo);
+      _startTracks(effectiveVideo);
+      await _openMedia(Media(url, httpHeaders: headers), audioUrl, true);
 
-      await _player.open(
-        Media(
-          url,
-          httpHeaders: headers,
-        ),
-        play: true,
-      );
-
-      if (!mounted) return;
-
+      if (!mounted || _embedded || epoch != _mediaEpoch) return;
+      _currentAudioUrl = audioUrl;
       _currentMediaUrl = url;
       _currentMediaHeaders = headers;
 
@@ -241,6 +442,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _error = null;
       });
     } catch (e) {
+      if (!mounted || epoch != _mediaEpoch) return;
+      if (_canEmbed) {
+        _streamService.invalidate(widget.video.youtubeId);
+        _useEmbed(automatic: true);
+        return;
+      }
       debugPrint('[Player] Error loading video: $e');
 
       if (mounted) {
@@ -261,32 +468,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // null означает Auto.
     final requestedQuality = newQuality == 'Auto' ? null : newQuality;
 
-    if (requestedQuality == _pp.selectedQuality) {
+    if (requestedQuality == _pp.selectedQuality ||
+        widget.video.sourceType == 'direct') {
       return;
     }
-
-    // Для этих источников текущая реализация не умеет выбирать
-    // URL качества через StreamService.
-    if (widget.video.sourceType == 'vidapi') {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Переключение качества для этого источника пока недоступно',
-            ),
-          ),
-        );
-      }
-
-      return;
-    }
-
-    if (widget.video.sourceType == 'direct') {
-      return;
-    }
+    final movie = widget.video.sourceType == 'vidapi';
+    final movieUrl = requestedQuality == null
+        ? _movieMaster
+        : _movieLevels[requestedQuality];
+    if (movie && movieUrl == null) return;
 
     final previousQuality = _pp.selectedQuality;
     final previousUrl = _currentMediaUrl;
+    final previousAudio = _currentAudioUrl;
     final previousHeaders = _currentMediaHeaders;
 
     final requestId = ++_qualityRequestId;
@@ -302,10 +496,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       //
       // Пока resolve выполняется, старый поток продолжает воспроизводиться.
       // Позицию намеренно сохраняем после resolve, а не до него.
-      final resolution = await _streamService.resolve(
-        widget.video.youtubeId,
-        quality: requestedQuality,
-      );
+      final resolution = movie
+          ? StreamResolution(
+              url: movieUrl!,
+              qualities: _movieLevels.keys.toList(),
+              isHls: movieUrl.contains('.m3u8'))
+          : await _streamService.resolve(widget.video.youtubeId,
+              quality: requestedQuality);
+      final headers = movie ? previousHeaders : null;
 
       if (!mounted || requestId != _qualityRequestId) {
         return;
@@ -324,13 +522,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       // Media.start передаёт стартовую позицию непосредственно новому
       // media source. Это надёжнее, чем seek сразу после open.
-      await _player.open(
-        Media(
-          resolution.url,
-          start: position,
-        ),
-        play: wasPlaying,
-      );
+      await _openMedia(
+          Media(resolution.url, httpHeaders: headers, start: position),
+          resolution.audioUrl,
+          wasPlaying);
 
       if (!mounted || requestId != _qualityRequestId) {
         return;
@@ -367,7 +562,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
 
       _currentMediaUrl = resolution.url;
-      _currentMediaHeaders = null;
+      _currentAudioUrl = resolution.audioUrl;
+      _currentMediaHeaders = headers;
 
       // Обновляем выбранное качество только после успешного open.
       _pp.setSelectedQuality(requestedQuality);
@@ -393,14 +589,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             '${restorePosition.inMilliseconds}ms',
           );
 
-          await _player.open(
-            Media(
-              previousUrl,
-              httpHeaders: previousHeaders,
-              start: restorePosition,
-            ),
-            play: shouldPlay,
-          );
+          await _openMedia(
+              Media(previousUrl,
+                  httpHeaders: previousHeaders, start: restorePosition),
+              previousAudio,
+              shouldPlay);
 
           _currentMediaUrl = previousUrl;
           _currentMediaHeaders = previousHeaders;
@@ -442,8 +635,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
+      if ((_videoAspectRatio ?? 16 / 9) < 1)
+        DeviceOrientation.portraitUp
+      else ...[
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
     ]);
 
     if (!mounted) {
@@ -458,9 +655,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         transitionDuration: const Duration(milliseconds: 200),
         pageBuilder: (routeContext, _, __) => Scaffold(
           backgroundColor: Colors.black,
-          body: _VideoSurface(
+          body: PlayerVideoSurface(
             player: _player,
             videoController: _videoController,
+            videoAspectRatio: _videoAspectRatio,
             title: widget.video.title,
             isFullscreen: true,
             isChangingQuality: _changingQuality,
@@ -491,7 +689,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _seekToLineStart() {
     final l = _pp.currentEnglishLine;
-    if (l != null) _player.seek(Duration(milliseconds: l.startMs));
+    if (l != null) _seek(Duration(milliseconds: l.startMs));
   }
 
   Future<void> _enterPictureInPicture() async {
@@ -511,14 +709,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _seekRelative(int seconds) {
-    final target = _player.state.position + Duration(seconds: seconds);
-    final duration = _player.state.duration;
+    final target = _position + Duration(seconds: seconds);
+    final duration = _embedded ? _embedDuration : _player.state.duration;
     if (target < Duration.zero) {
-      _player.seek(Duration.zero);
+      _seek(Duration.zero);
     } else if (duration > Duration.zero && target > duration) {
-      _player.seek(duration);
+      _seek(duration);
     } else {
-      _player.seek(target);
+      _seek(target);
     }
   }
 
@@ -527,15 +725,26 @@ class _PlayerScreenState extends State<PlayerScreen> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => PlayerSettingsSheet(onQualityChanged: _changeQuality),
+      builder: (_) => PlayerSettingsSheet(
+          player: _embedded ? null : _player,
+          onQualityChanged: _embedded || _pp.availableQualities.isEmpty
+              ? null
+              : _changeQuality,
+          onSpeedChanged: (rate) {
+            if (!_embedded) _player.setRate(rate);
+          }),
     );
   }
 
   Future<void> _openInYouTube() async {
     final url =
         Uri.parse('https://www.youtube.com/watch?v=${widget.video.youtubeId}');
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось открыть YouTube.')));
     }
   }
 
@@ -596,7 +805,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       : 'Прокси установлен: $proxy'),
                 ),
               );
-              _load();
+              if (_embedded) {
+                _switchToNative();
+              } else {
+                _load();
+              }
             },
             child: const Text('Сохранить и повторить'),
           ),
@@ -610,7 +823,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final pp = context.watch<PlayerProvider>();
+    final pp = _pp;
+    context.select<PlayerProvider, Object>((p) => (
+          p.playbackSpeed,
+          p.subtitleDisplayMode,
+          p.isAutoTranslating,
+          p.subtitleError,
+          p.englishSubs.length
+        ));
 
     return Scaffold(
       backgroundColor: cs.surface,
@@ -620,29 +840,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
         titleSpacing: 0,
         title: const SizedBox.shrink(),
         actions: [
-          PopupMenuButton<double>(
-            icon: const Icon(Icons.speed_rounded),
-            tooltip: 'Скорость',
-            onSelected: (s) {
-              pp.setPlaybackSpeed(s);
-              _player.setRate(s);
-            },
-            itemBuilder: (_) => [0.5, 0.75, 1.0, 1.25, 1.5]
-                .map(
-                  (s) => PopupMenuItem(
-                    value: s,
-                    child: Text(
-                      '${s}x',
-                      style: TextStyle(
-                        fontWeight: pp.playbackSpeed == s
-                            ? FontWeight.bold
-                            : FontWeight.normal,
+          if (_embedded)
+            PopupMenuButton<double>(
+              icon: const Icon(Icons.speed_rounded),
+              tooltip: 'Скорость',
+              onSelected: pp.setPlaybackSpeed,
+              itemBuilder: (_) => [0.5, 0.75, 1.0, 1.25, 1.5]
+                  .map(
+                    (s) => PopupMenuItem(
+                      value: s,
+                      child: Text(
+                        '${s}x',
+                        style: TextStyle(
+                          fontWeight: pp.playbackSpeed == s
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                        ),
                       ),
                     ),
-                  ),
-                )
-                .toList(),
-          ),
+                  )
+                  .toList(),
+            ),
           IconButton(
             tooltip: 'Перевод',
             icon: Icon(pp.showTranslation
@@ -657,53 +875,141 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 : Icons.format_list_bulleted_rounded),
             onPressed: () => setState(() => _showSubList = !_showSubList),
           ),
-          IconButton(
-            tooltip: 'Прокси',
-            icon: const Icon(Icons.vpn_key_rounded),
-            onPressed: _showProxyDialog,
-          ),
-        ],
-      ),
-      body: Stack(
-        children: [
-          Column(
-            children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: _buildPlayer(pp),
-              ),
-              if (pp.isAutoTranslating) _autoTranslateBanner(cs),
-              if (pp.onVideoSubtitlesEnabled)
-                _SubtitlePanel(
-                  englishLine: pp.currentEnglishLine,
-                  russianLine: pp.currentRussianLine,
-                  showEnglish: pp.showEnglishSubtitles,
-                  showTranslation: pp.showTranslation,
-                  onWordTap: _onWordTap,
-                ).animate().fadeIn(duration: 200.ms),
-              Expanded(child: _showSubList ? _subList(pp) : _info(pp)),
-            ],
-          ),
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 16,
-            child: _FloatingControls(
-              video: widget.video,
-              isPlaying: pp.isPlaying,
-              hasActiveLine: pp.currentEnglishLine != null,
-              onPlayPause: _player.playOrPause,
-              onSeekBack: () => _seekRelative(-5),
-              onSeekForward: () => _seekRelative(5),
-              onLineStart: _seekToLineStart,
-              onAddPhrase: _addCurrentPhrase,
+          if (_canEmbed)
+            PopupMenuButton<String>(
+              tooltip: 'Выбрать плеер',
+              enabled: !_loading && !_switching && !_changingQuality.value,
+              icon: _switching
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(_embedded
+                      ? Icons.smart_display_outlined
+                      : Icons.video_settings_rounded),
+              onSelected: (choice) {
+                switch (choice) {
+                  case 'native':
+                    _switchToNative();
+                  case 'youtube':
+                    _useEmbed();
+                  case 'external':
+                    _openInYouTube();
+                  case 'proxy':
+                    _showProxyDialog();
+                }
+              },
+              itemBuilder: (_) => [
+                CheckedPopupMenuItem(
+                    value: 'native',
+                    checked: !_embedded,
+                    child: const Text('Плеер CineWords')),
+                CheckedPopupMenuItem(
+                    value: 'youtube',
+                    checked: _embedded,
+                    child: const Text('Плеер YouTube')),
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                    value: 'external', child: Text('Открыть в YouTube')),
+                const PopupMenuItem(value: 'proxy', child: Text('Прокси')),
+              ],
             )
-                .animate()
-                .scale(delay: 300.ms, curve: Curves.easeOutBack)
-                .fadeIn(),
-          ),
+          else
+            IconButton(
+              tooltip: 'Прокси',
+              icon: const Icon(Icons.vpn_key_rounded),
+              onPressed: _showProxyDialog,
+            ),
         ],
       ),
+      body: LayoutBuilder(builder: (context, box) {
+        final compact = box.maxHeight < 380;
+        final videoHeight = playerVideoViewportHeight(
+          availableWidth: box.maxWidth,
+          availableHeight: box.maxHeight,
+          aspectRatio: _videoAspectRatio,
+        );
+        return Stack(
+          children: [
+            Column(
+              children: [
+                SizedBox(
+                    width: double.infinity,
+                    height: videoHeight,
+                    child: _buildPlayer(pp)),
+                if (!compact) ...[
+                  if (pp.isAutoTranslating) _autoTranslateBanner(cs),
+                  if (_embedded &&
+                      pp.subtitleError != null &&
+                      _streamService.limited)
+                    Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(pp.subtitleError!,
+                            style: Theme.of(context).textTheme.bodySmall))
+                  else if (pp.onVideoSubtitlesEnabled)
+                    Consumer<PlayerProvider>(builder: (_, state, __) {
+                      final panel = _SubtitlePanel(
+                        englishLine: state.currentEnglishLine,
+                        russianLine: state.currentRussianLine,
+                        showEnglish: pp.showEnglishSubtitles,
+                        showTranslation: pp.showTranslation,
+                        onWordTap: _onWordTap,
+                      );
+                      if (!_showSubList) return panel;
+                      // Keep the transcript viewport stable between cues.
+                      return SizedBox(
+                        height: ((box.maxHeight - videoHeight) * .32)
+                            .clamp(64.0, pp.showTranslation ? 132.0 : 90.0),
+                        child: SingleChildScrollView(
+                          key: ValueKey((
+                            state.currentEnglishLine,
+                            state.currentRussianLine
+                          )),
+                          primary: false,
+                          child: panel,
+                        ),
+                      );
+                    }),
+                  Expanded(
+                      child: _showSubList
+                          ? Selector<PlayerProvider, Object>(
+                              selector: (_, p) => (
+                                    p.currentEnglishIndex,
+                                    p.englishSubs,
+                                    p.russianSubs,
+                                    p.isLoadingSubs,
+                                    p.subtitleError,
+                                    p.showTranslation
+                                  ),
+                              builder: (_, __, ___) => _subList(pp))
+                          : _info(pp)),
+                ],
+              ],
+            ),
+            if (!compact)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 16,
+                child: Selector<PlayerProvider, (bool, bool)>(
+                        selector: (_, p) =>
+                            (p.isPlaying, p.currentEnglishLine != null),
+                        builder: (_, status, __) => _FloatingControls(
+                              video: widget.video,
+                              isPlaying: status.$1,
+                              hasActiveLine: status.$2,
+                              onPlayPause: _playOrPause,
+                              onSeekBack: () => _seekRelative(-5),
+                              onSeekForward: () => _seekRelative(5),
+                              onLineStart: _seekToLineStart,
+                              onAddPhrase: _addCurrentPhrase,
+                            ))
+                    .animate()
+                    .scale(delay: 300.ms, curve: Curves.easeOutBack)
+                    .fadeIn(),
+              ),
+          ],
+        );
+      }),
     );
   }
 
@@ -761,6 +1067,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
 
+    if (_embedded) {
+      return YouTubePlayerWidget(
+        key: _youtubeKey,
+        initialPosition: _embedStart,
+        autoPlay: _embedAutoplay,
+        videoId: widget.video.youtubeId,
+        playbackRate: pp.playbackSpeed,
+        onPlayingChanged: (playing) {
+          if (_embedded) _setPlaying(playing);
+        },
+        onDurationChanged: (duration) => _embedDuration = duration,
+        onPositionChanged: (position) {
+          if (_embedded) pp.updatePosition(position);
+        },
+        onOpenExternal: _openInYouTube,
+      );
+    }
     if (_error != null) {
       return Container(
         color: Colors.black,
@@ -810,9 +1133,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
 
-    return _VideoSurface(
+    return PlayerVideoSurface(
       player: _player,
       videoController: _videoController,
+      videoAspectRatio: _videoAspectRatio,
       title: widget.video.title,
       isFullscreen: false,
       isChangingQuality: _changingQuality,
@@ -840,35 +1164,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
 
-    _itemScrollController ??= ItemScrollController();
-
-    final activeLine = pp.currentEnglishLine;
-    if (activeLine != null && activeLine != _lastScrolledLine) {
-      _lastScrolledLine = activeLine;
-      final index = pp.englishSubs.indexOf(activeLine);
-      if (index != -1) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_itemScrollController?.isAttached ?? false) {
-            _itemScrollController!.scrollTo(
-              index: index,
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeInOut,
-              alignment: 0.3,
-            );
-          }
-        });
-      }
-    }
-
-    return ScrollablePositionedList.builder(
+    final activeIndex = pp.currentEnglishIndex;
+    return FollowingReplicaList(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, _kPillReserve),
-      itemScrollController: _itemScrollController,
+      activeIndex: activeIndex,
+      contentKey: (pp.englishSubs, pp.russianSubs, pp.showTranslation),
       itemCount: pp.englishSubs.length,
       itemBuilder: (ctx, i) {
         final line = pp.englishSubs[i];
-        final isActive = line == activeLine;
-        final ruLine = i < pp.russianSubs.length ? pp.russianSubs[i] : null;
-        final translation = ruLine?.text ?? line.translation;
+        final isActive = i == activeIndex;
+        final translation = pp.showTranslation ? pp.translationFor(line) : null;
 
         return Container(
           margin: const EdgeInsets.only(bottom: 4),
@@ -903,8 +1208,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   )
                 : null,
             onTap: () {
-              _lastScrolledLine = line;
-              _player.seek(Duration(milliseconds: line.startMs));
+              _seek(Duration(milliseconds: line.startMs));
             },
           ),
         );
@@ -935,6 +1239,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ],
           const SizedBox(height: 12),
+          if (_embedded)
+            OutlinedButton.icon(
+              onPressed: _switching ? null : _switchToNative,
+              icon: const Icon(Icons.video_settings_rounded),
+              label: Text(
+                  _switching ? 'Подключение…' : 'Перейти в плеер CineWords'),
+            ),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -958,8 +1269,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   // ──────────────────────────── vocabulary sheets ──────────────────────────
 
   void _onWordTap(String word, SubtitleLine line) {
-    final wasPlaying = _player.state.playing;
-    _player.pause();
+    final wasPlaying = _playing;
+    if (_embedded) {
+      _youtubeKey.currentState?.pause();
+    } else {
+      _player.pause();
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1001,14 +1316,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
         onSpeak: () => TtsService.speak(word),
       ),
     ).whenComplete(() {
-      if (mounted && wasPlaying) _player.play();
+      if (mounted && wasPlaying) {
+        if (_embedded) {
+          _youtubeKey.currentState?.play();
+        } else {
+          _player.play();
+        }
+      }
     });
   }
 
   void _onPhraseAdd(
       String phrase, String? translationFallback, SubtitleLine line) {
-    final wasPlaying = _player.state.playing;
-    _player.pause();
+    final wasPlaying = _playing;
+    if (_embedded) {
+      _youtubeKey.currentState?.pause();
+    } else {
+      _player.pause();
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1051,7 +1376,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         onSpeak: () => TtsService.speak(phrase),
       ),
     ).whenComplete(() {
-      if (mounted && wasPlaying) _player.play();
+      if (mounted && wasPlaying) {
+        if (_embedded) {
+          _youtubeKey.currentState?.play();
+        } else {
+          _player.play();
+        }
+      }
     });
   }
 
@@ -1070,27 +1401,50 @@ class _PlayerScreenState extends State<PlayerScreen> {
 /// Видео лежит отдельным слоем под контролами: это позволяет применять
 /// [Transform.scale] (жест пинча) только к картинке, не искажая интерфейс.
 /// Субтитры — средний слой, он поднимается при появлении контролов.
-class _VideoSurface extends StatelessWidget {
-  const _VideoSurface({
-    required this.player,
-    required this.videoController,
+class PlayerVideoSurface extends StatelessWidget {
+  const PlayerVideoSurface({
+    super.key,
+    this.player,
+    this.videoController,
+    this.embedded,
+    this.videoChild,
+    this.videoAspectRatio,
+    this.controlsEnabled = true,
+    this.muted = false,
+    this.onMute,
+    this.onSpeed,
+    this.onSourceTap,
     required this.title,
     required this.isFullscreen,
-    required this.isChangingQuality,
-    required this.onQualityChanged,
+    this.isChangingQuality,
+    this.onQualityChanged,
     required this.onSettingsTap,
     required this.onWordTap,
     required this.onToggleFullscreen,
     required this.onPictureInPictureTap,
     required this.onBackTap,
-  });
+  }) : assert((player != null &&
+                videoController != null &&
+                embedded == null &&
+                videoChild == null) ||
+            (player == null &&
+                videoController == null &&
+                embedded != null &&
+                videoChild != null));
 
-  final Player player;
-  final VideoController videoController;
+  final Player? player;
+  final VideoController? videoController;
+  final EmbeddedPlayback? embedded;
+  final Widget? videoChild;
+  final double? videoAspectRatio;
+  final bool controlsEnabled, muted;
+  final VoidCallback? onMute, onSourceTap;
+  final ValueChanged<double>? onSpeed;
+  static final _unchanged = ValueNotifier(false);
   final String title;
   final bool isFullscreen;
-  final ValueListenable<bool> isChangingQuality;
-  final Future<void> Function(String?) onQualityChanged;
+  final ValueListenable<bool>? isChangingQuality;
+  final Future<void> Function(String?)? onQualityChanged;
   final VoidCallback onSettingsTap;
   final void Function(String word, SubtitleLine line) onWordTap;
   final VoidCallback onToggleFullscreen;
@@ -1099,7 +1453,41 @@ class _VideoSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pp = context.watch<PlayerProvider>();
+    final pp = context.read<PlayerProvider>();
+    context.select<PlayerProvider, Object>((p) => (
+          p.videoScale,
+          p.videoFit,
+          p.playbackSpeed,
+          p.englishSubs.isNotEmpty,
+          p.availableQualities,
+          p.qualityAuto,
+          p.selectedQuality,
+          p.onVideoSubtitlesEnabled
+        ));
+
+    void jumpCue(bool forward) {
+      final lines = pp.englishSubs;
+      if (lines.isEmpty) return;
+      final now = pp.position.inMilliseconds;
+      var lo = 0, hi = lines.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (lines[mid].startMs <= now) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      final target =
+          forward ? lo : lo - (pp.currentEnglishIndex == null ? 1 : 2);
+      final pos = lines[target.clamp(0, lines.length - 1)].startDuration;
+      if (forward && lo == lines.length) return;
+      if (embedded != null) {
+        embedded!.seek(pos);
+      } else {
+        player!.seek(pos);
+      }
+    }
 
     return ColoredBox(
       color: Colors.black,
@@ -1114,53 +1502,75 @@ class _VideoSurface extends StatelessWidget {
               ClipRect(
                 child: Transform.scale(
                   scale: pp.videoScale,
-                  filterQuality: FilterQuality.medium,
-                  child: Video(
-                    controller: videoController,
-                    controls: NoVideoControls,
-                    fit: pp.videoFit,
-                    fill: Colors.black,
-                    // Свои субтитры рисуем сами — встроенный слой отключаем.
-                    subtitleViewConfiguration:
-                        const SubtitleViewConfiguration(visible: false),
-                  ),
+                  child: videoChild ??
+                      Video(
+                        controller: videoController!,
+                        controls: NoVideoControls,
+                        fit: playerVideoFit(pp.videoFit, videoAspectRatio),
+                        fill: Colors.black,
+                        // Свои субтитры рисуем сами — встроенный слой отключаем.
+                        subtitleViewConfiguration:
+                            const SubtitleViewConfiguration(visible: false),
+                      ),
                 ),
               ),
 
               // 2. Субтитры: поднимаются вместе с интерфейсом и плавно
               //    опускаются, когда он скрывается.
-              _SubtitleOverlay(
-                onWordTap: onWordTap,
-                availableHeight: availableHeight,
-              ),
+              if (controlsEnabled)
+                _SubtitleOverlay(
+                  onWordTap: onWordTap,
+                  availableHeight: availableHeight,
+                  availableWidth: constraints.maxWidth,
+                ),
 
               // 3. Контролы. Перерисовываются при смене разрешения.
-              Positioned.fill(
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: isChangingQuality,
-                  builder: (context, changing, _) {
-                    return CustomVideoControls(
-                      player: player,
-                      title: title,
-                      isFullscreen: isFullscreen,
-                      onToggleFullscreen: onToggleFullscreen,
-                      onSettingsTap: onSettingsTap,
-                      onBackTap: onBackTap,
-                      onPictureInPictureTap: onPictureInPictureTap,
-                      qualities: pp.availableQualities,
-                      selectedQuality: pp.selectedQuality,
-                      onQualityChanged: onQualityChanged,
-                      isChangingQuality: changing,
-                      subtitlesEnabled: pp.onVideoSubtitlesEnabled,
-                      onToggleSubtitles: pp.toggleOnVideoSubtitles,
-                      videoScale: pp.videoScale,
-                      onVideoScaleChanged: pp.setVideoScale,
-                      onVideoScaleReset: pp.resetVideoScale,
-                      onVisibilityChanged: pp.setControlsVisible,
-                    );
-                  },
+              if (controlsEnabled)
+                Positioned.fill(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: isChangingQuality ?? _unchanged,
+                    builder: (context, changing, _) {
+                      return CustomVideoControls(
+                        key: ObjectKey(player ?? embedded),
+                        player: player,
+                        embedded: embedded,
+                        onMute: onMute,
+                        speed: pp.playbackSpeed,
+                        onSpeed: onSpeed ??
+                            (player == null
+                                ? null
+                                : (rate) {
+                                    pp.setPlaybackSpeed(rate);
+                                    player!.setRate(rate);
+                                  }),
+                        onPrevious: pp.englishSubs.isEmpty
+                            ? null
+                            : () => jumpCue(false),
+                        onNext:
+                            pp.englishSubs.isEmpty ? null : () => jumpCue(true),
+                        muted: muted,
+                        onSourceTap: onSourceTap,
+                        title: title,
+                        isFullscreen: isFullscreen,
+                        onToggleFullscreen: onToggleFullscreen,
+                        onSettingsTap: onSettingsTap,
+                        onBackTap: onBackTap,
+                        onPictureInPictureTap: onPictureInPictureTap,
+                        qualities: pp.availableQualities,
+                        allowAuto: pp.qualityAuto,
+                        selectedQuality: pp.selectedQuality,
+                        onQualityChanged: onQualityChanged,
+                        isChangingQuality: changing,
+                        subtitlesEnabled: pp.onVideoSubtitlesEnabled,
+                        onToggleSubtitles: pp.toggleOnVideoSubtitles,
+                        videoScale: pp.videoScale,
+                        onVideoScaleChanged: pp.setVideoScale,
+                        onVideoScaleReset: pp.resetVideoScale,
+                        onVisibilityChanged: pp.setControlsVisible,
+                      );
+                    },
+                  ),
                 ),
-              ),
             ],
           );
         },
@@ -1233,8 +1643,7 @@ class _SubtitlePanel extends StatelessWidget {
                 fontStyle: FontStyle.italic,
               ),
             ),
-          if (showTranslation &&
-              translation != null) ...[
+          if (showTranslation && translation != null) ...[
             const SizedBox(height: 6),
             Container(
               width: double.infinity,
@@ -1267,10 +1676,12 @@ class _SubtitleOverlay extends StatelessWidget {
   /// Высота области видео: нужна, чтобы поднятая строка не улетела
   /// за верхнюю границу маленькой врезки 16:9.
   final double availableHeight;
+  final double availableWidth;
 
   const _SubtitleOverlay({
     required this.onWordTap,
     required this.availableHeight,
+    required this.availableWidth,
   });
 
   @override
@@ -1284,16 +1695,28 @@ class _SubtitleOverlay extends StatelessWidget {
         if (en == null && ru == null) return const SizedBox.shrink();
 
         // Во врезке текст делаем компактнее — там всего ~200 px высоты.
-        final isCompact = availableHeight < 280;
+        final isCompact = availableHeight < 280 || availableWidth < 440;
         final scale = pp.subtitleScale * (isCompact ? 0.7 : 1.0);
 
-        final limit = availableHeight.isFinite && availableHeight > 0
-            ? availableHeight * 0.6
-            : double.infinity;
-        final bottom =
-            pp.effectiveSubtitleBottomPadding.clamp(8.0, limit).toDouble();
+        final limit = availableHeight.isFinite ? availableHeight * 0.6 : 300.0;
+        final inset = MediaQuery.paddingOf(context).bottom;
+        // Map the height slider to the space left above the playback bar.
+        final fraction =
+            ((pp.subtitleBottomPadding - 20) / 280).clamp(0.0, 1.0);
+        final inline = availableWidth -
+                MediaQuery.paddingOf(context).horizontal -
+                (isCompact ? 10 : 20) >=
+            632;
+        final lift = pp.controlsVisible
+            ? (inline ? 62.0 : (isCompact ? 75.0 : 88.0))
+            : (isCompact ? 6.0 : 16.0);
+        final minimum = (lift + inset).clamp(0.0, limit);
+        final bottom = minimum + (limit - minimum) * fraction;
 
-        final translation = ru?.text ?? en?.translation;
+        final translation =
+            en != null && pp.currentVideo?.sourceType == 'vidapi'
+                ? pp.translationFor(en)
+                : ru?.text ?? en?.translation;
 
         return AnimatedPositioned(
           duration: const Duration(milliseconds: 240),
@@ -1301,50 +1724,61 @@ class _SubtitleOverlay extends StatelessWidget {
           left: 16,
           right: 16,
           bottom: bottom,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (pp.showEnglishSubtitles && en != null)
-                _OverlayTextWrapper(
-                  child: Padding(
-                    padding: EdgeInsets.all(10 * scale),
-                    child: TappableSubtitleText(
-                      line: en,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 20 * scale,
-                        fontWeight: FontWeight.w700,
-                        shadows: const [
-                          Shadow(blurRadius: 4, color: Colors.black)
+          child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: (availableHeight -
+                          bottom -
+                          (pp.controlsVisible ? (isCompact ? 46 : 68) : 0))
+                      .clamp(1.0, double.infinity)),
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                      width: (availableWidth - 32).clamp(1.0, 800.0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (pp.showEnglishSubtitles && en != null)
+                            _OverlayTextWrapper(
+                              child: Padding(
+                                padding: EdgeInsets.all(10 * scale),
+                                child: TappableSubtitleText(
+                                  line: en,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 20 * scale,
+                                    fontWeight: FontWeight.w700,
+                                    shadows: const [
+                                      Shadow(blurRadius: 4, color: Colors.black)
+                                    ],
+                                  ),
+                                  onWordTap: onWordTap,
+                                  accentColor: Colors.white70,
+                                ),
+                              ),
+                            ),
+                          if (pp.showTranslation && translation != null)
+                            _OverlayTextWrapper(
+                              isRussian: true,
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 14 * scale,
+                                    vertical: 7 * scale),
+                                child: Text(
+                                  translation,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16 * scale,
+                                    fontWeight: FontWeight.w500,
+                                    shadows: const [
+                                      Shadow(blurRadius: 4, color: Colors.black)
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
-                      ),
-                      onWordTap: onWordTap,
-                      accentColor: Colors.yellow,
-                    ),
-                  ),
-                ),
-              if (pp.showTranslation && translation != null)
-                _OverlayTextWrapper(
-                  isRussian: true,
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                        horizontal: 14 * scale, vertical: 7 * scale),
-                    child: Text(
-                      translation,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16 * scale,
-                        fontWeight: FontWeight.w500,
-                        shadows: const [
-                          Shadow(blurRadius: 4, color: Colors.black)
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+                      )))),
         );
       },
     );
@@ -1400,14 +1834,10 @@ class _FloatingControls extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
 
     return Center(
-      child: Material(
-        elevation: 6,
-        shadowColor: Colors.black.withOpacity(0.25),
-        color: cs.surfaceContainerHighest.withOpacity(0.92),
-        borderRadius: BorderRadius.circular(32),
-        clipBehavior: Clip.antiAlias,
+      child: PlayerGlass(
+        radius: 32,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           // Если экран узкий — таблетка скроллится по горизонтали
           // вместо overflow.
           child: SingleChildScrollView(
@@ -1460,7 +1890,7 @@ class _FloatingControls extends StatelessWidget {
                           : Icons.favorite_outline_rounded,
                       tooltip: isFav ? 'Убрать из избранного' : 'В избранное',
                       onPressed: () => vp.toggleFavorite(video),
-                      color: isFav ? Colors.redAccent : null,
+                      color: isFav ? cs.primary : null,
                     );
                   },
                 ),

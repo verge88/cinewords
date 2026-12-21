@@ -1,3 +1,4 @@
+import 'practice_page.dart';
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
@@ -94,44 +95,43 @@ class _SentenceBuilderScreenState extends State<SentenceBuilderScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Конструктор предложений'),
-        actions: [
-          if (_timerOn)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: cs.tertiaryContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text('$_seconds s',
-                      style: tt.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: cs.onTertiaryContainer)),
+    return PracticePage(
+      icon: Icons.view_week_rounded,
+      scrollBody: false,
+      title: const Text('Конструктор предложений'),
+      actions: [
+        if (_timerOn)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: cs.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(12),
                 ),
+                child: Text('$_seconds s',
+                    style: tt.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: cs.onTertiaryContainer)),
               ),
             ),
-          IconButton(
-            tooltip: _timerOn ? 'Выключить таймер' : 'Включить таймер',
-            onPressed: () => setState(() {
-              _timerOn = !_timerOn;
-              _timer?.cancel();
-              if (_timerOn) {
-                _timer = Timer.periodic(const Duration(seconds: 1),
-                    (_) => setState(() => _seconds++));
-              }
-            }),
-            icon: Icon(_timerOn
-                ? Icons.timer_outlined
-                : Icons.timer_off_outlined),
           ),
-        ],
-      ),
+        IconButton(
+          tooltip: _timerOn ? 'Выключить таймер' : 'Включить таймер',
+          onPressed: () => setState(() {
+            _timerOn = !_timerOn;
+            _timer?.cancel();
+            if (_timerOn) {
+              _timer = Timer.periodic(const Duration(seconds: 1),
+                  (_) => setState(() => _seconds++));
+            }
+          }),
+          icon:
+              Icon(_timerOn ? Icons.timer_outlined : Icons.timer_off_outlined),
+        ),
+      ],
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -146,7 +146,7 @@ class _SentenceBuilderScreenState extends State<SentenceBuilderScreen> {
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
                   color: _completed && _correct
-                      ? Colors.green
+                      ? cs.primary
                       : cs.outlineVariant.withOpacity(0.3),
                   width: _completed && _correct ? 2 : 1,
                 ),
@@ -189,14 +189,14 @@ class _SentenceBuilderScreenState extends State<SentenceBuilderScreen> {
                 child: Row(
                   children: [
                     Icon(_correct ? Icons.check_circle : Icons.error,
-                        color: _correct ? Colors.green : cs.error),
+                        color: _correct ? cs.primary : cs.error),
                     const SizedBox(width: 8),
                     Text(
                       _correct
                           ? 'Готово за $_seconds сек!'
                           : 'Подсказка: ${_target.join(' ')}',
                       style: tt.titleSmall?.copyWith(
-                          color: _correct ? Colors.green : cs.error,
+                          color: _correct ? cs.primary : cs.error,
                           fontWeight: FontWeight.w600),
                     ),
                   ],
@@ -217,7 +217,7 @@ class _SentenceBuilderScreenState extends State<SentenceBuilderScreen> {
                   child: FilledButton.icon(
                     onPressed: _next,
                     icon: const Icon(Icons.arrow_forward_rounded),
-                    label: const Text('Следующее'),
+                    label: const Text('Дальше'),
                   ),
                 ),
               ],
@@ -255,8 +255,10 @@ class _PlacedChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(text,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: color, fontWeight: FontWeight.w700)),
+          style: Theme.of(context)
+              .textTheme
+              .titleMedium
+              ?.copyWith(color: color, fontWeight: FontWeight.w700)),
     );
   }
 }
@@ -305,8 +307,7 @@ class _PoolWord extends StatelessWidget {
           child: Text(
             text,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                color: cs.onSecondaryContainer,
-                fontWeight: FontWeight.w600),
+                color: cs.onSecondaryContainer, fontWeight: FontWeight.w600),
           ),
         ),
       ),
