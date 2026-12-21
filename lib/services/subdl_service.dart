@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -10,9 +12,11 @@ class SubdlService {
       : _client = client ?? http.Client(),
         _ownsClient = client == null,
         apiKey = apiKey ??
-            const String.fromEnvironment('SUBDL_API_KEY',
-                defaultValue:
-                    'subdl_LufeVTUDMldYMfBnt7I-p6Q3r41Eq5kYYhaaDjg5bYA');
+            (kIsWeb
+                ? ''
+                : const String.fromEnvironment('SUBDL_API_KEY',
+                    defaultValue:
+                        'subdl_LufeVTUDMldYMfBnt7I-p6Q3r41Eq5kYYhaaDjg5bYA'));
 
   static const _apiBase = 'https://api.subdl.com';
   final http.Client _client;

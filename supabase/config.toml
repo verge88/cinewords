@@ -1,0 +1,2 @@
+[functions.provider-proxy]
+verify_jwt = true

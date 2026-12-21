@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:cinewords/services/provider_proxy_service.dart';
 import 'package:cinewords/services/youtube_data_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -12,7 +13,12 @@ void main() {
     final requests = <http.Request>[];
 
     await http.runWithClient(() async {
-      final service = YouTubeDataService();
+      final proxy = ProviderProxyService(
+        endpoint: 'https://proxy.example/functions/v1/provider-proxy',
+        anonKey: 'public-test-key',
+        accessToken: () => 'test-session-token',
+      );
+      final service = YouTubeDataService(proxy: proxy);
       try {
         final videos = await service.getRandomVideos(
           maxResults: 100,
@@ -23,10 +29,14 @@ void main() {
             {'video1', 'video2', 'video3'});
       } finally {
         service.dispose();
+        proxy.dispose();
       }
     },
         () => MockClient((request) async {
               requests.add(request);
+              expect(request.headers['authorization'],
+                  'Bearer test-session-token');
+              expect(request.headers['apikey'], 'public-test-key');
               return http.Response(
                 jsonEncode({
                   'items': [
@@ -49,10 +59,14 @@ void main() {
             }));
 
     expect(requests, hasLength(1));
-    final query = requests.single.url.queryParameters;
-    expect(query['chart'], 'mostPopular');
-    expect(query.containsKey('q'), isFalse);
-    expect(query.containsKey('videoCategoryId'), isFalse);
-    expect(query['maxResults'], '50');
+    final request = jsonDecode(requests.single.body) as Map<String, dynamic>;
+    expect(request['provider'], 'youtube');
+    expect(request['operation'], 'videos');
+    final parameters = request['params'] as Map<String, dynamic>;
+    expect(parameters['chart'], 'mostPopular');
+    expect(parameters.containsKey('key'), isFalse);
+    expect(parameters.containsKey('videoCategoryId'), isFalse);
+    expect(parameters['maxResults'], '50');
+    expect(parameters['regionCode'], isA<String>());
   });
 }

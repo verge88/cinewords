@@ -2,11 +2,16 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:cinewords/services/youtube_config.dart';
-import 'package:http/http.dart' as http;
 import '../models/video_item.dart';
+import 'provider_proxy_service.dart';
 
 class YouTubeDataService {
-  final http.Client _client = http.Client();
+  YouTubeDataService({ProviderProxyService? proxy})
+      : _proxy = proxy ?? ProviderProxyService(),
+        _ownsProxy = proxy == null;
+
+  final ProviderProxyService _proxy;
+  final bool _ownsProxy;
 
   // ──────────────── SEARCH ────────────────
 
@@ -23,7 +28,6 @@ class YouTubeDataService {
       'q': query,
       'type': 'video',
       'maxResults': maxResults.toString(),
-      'key': YouTubeConfig.apiKey,
       'relevanceLanguage': YouTubeConfig.defaultRelevanceLanguage,
       'videoCaption': 'closedCaption', // Only videos with captions!
       'videoEmbeddable': 'true', // Only embeddable videos
@@ -32,10 +36,11 @@ class YouTubeDataService {
       if (categoryId != null) 'videoCategoryId': categoryId,
     };
 
-    final uri = Uri.parse('${YouTubeConfig.baseUrl}/search')
-        .replace(queryParameters: params);
-
-    final response = await _client.get(uri);
+    final response = await _proxy.request(
+      provider: 'youtube',
+      operation: 'search',
+      parameters: params,
+    );
 
     if (response.statusCode != 200) {
       throw Exception(
@@ -88,13 +93,13 @@ class YouTubeDataService {
     final params = {
       'part': 'snippet,contentDetails,statistics',
       'id': videoIds.join(','),
-      'key': YouTubeConfig.apiKey,
     };
 
-    final uri = Uri.parse('${YouTubeConfig.baseUrl}/videos')
-        .replace(queryParameters: params);
-
-    final response = await _client.get(uri);
+    final response = await _proxy.request(
+      provider: 'youtube',
+      operation: 'videos',
+      parameters: params,
+    );
 
     if (response.statusCode != 200) {
       throw Exception('YouTube video details failed: ${response.statusCode}');
@@ -125,16 +130,16 @@ class YouTubeDataService {
       'channelId': channelId,
       'type': 'video',
       'maxResults': maxResults.toString(),
-      'key': YouTubeConfig.apiKey,
       'order': 'date',
       'videoCaption': 'closedCaption',
       if (pageToken != null) 'pageToken': pageToken,
     };
 
-    final uri = Uri.parse('${YouTubeConfig.baseUrl}/search')
-        .replace(queryParameters: params);
-
-    final response = await _client.get(uri);
+    final response = await _proxy.request(
+      provider: 'youtube',
+      operation: 'search',
+      parameters: params,
+    );
 
     if (response.statusCode != 200) {
       throw Exception('YouTube channel videos failed: ${response.statusCode}');
@@ -168,13 +173,13 @@ class YouTubeDataService {
       'regionCode': regionCode,
       if (videoCategoryId != null) 'videoCategoryId': videoCategoryId,
       'maxResults': maxResults.toString(),
-      'key': YouTubeConfig.apiKey,
     };
 
-    final uri = Uri.parse('${YouTubeConfig.baseUrl}/videos')
-        .replace(queryParameters: params);
-
-    final response = await _client.get(uri);
+    final response = await _proxy.request(
+      provider: 'youtube',
+      operation: 'videos',
+      parameters: params,
+    );
 
     if (response.statusCode != 200) {
       throw Exception('YouTube popular failed: ${response.statusCode}');
@@ -326,7 +331,7 @@ class YouTubeDataService {
   }
 
   void dispose() {
-    _client.close();
+    if (_ownsProxy) _proxy.dispose();
   }
 }
 

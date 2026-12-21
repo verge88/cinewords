@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import '../models/movie.dart';
 import '../models/movie_page.dart';
 import '../models/series_episode.dart';
+import 'provider_proxy_service.dart';
 
 /// Сервис каталога фильмов на базе kinopoisk.dev.
 ///
@@ -12,44 +13,47 @@ import '../models/series_episode.dart';
 /// у российских провайдеров (errno 111 / Connection refused). kinopoisk.dev
 /// доступен из РФ напрямую, постеры лежат на Kinopoisk CDN, тоже доступны.
 ///
-/// Для работы нужен бесплатный токен. Получить за минуту в Telegram-боте
-/// https://t.me/kinopoiskdev_bot (команда /api). Лимит free-тарифа — около
-/// 200 запросов в сутки на токен.
+/// API token is held by the Supabase provider proxy, not by the client app.
 class KinopoiskService {
-  KinopoiskService({http.Client? client})
-      : _client = client ?? http.Client(),
-        _ownsClient = client == null;
-  static const String _apiKey = String.fromEnvironment(
-    'KINOPOISK_API_KEY',
-    defaultValue: 'B6H8D1M-2DJ4269-Q6WQKC6-S8CH6ZS',
-  );
+  KinopoiskService({http.Client? client, ProviderProxyService? proxy})
+      : _proxy = proxy ?? ProviderProxyService(client: client),
+        _ownsProxy = proxy == null;
 
-  static const String _baseUrl = 'https://api.kinopoisk.dev/v1.4';
   static const Duration _timeout = Duration(seconds: 12);
 
-  final http.Client _client;
-  final bool _ownsClient;
-
-  Map<String, String> get _headers => {
-        'X-API-KEY': _apiKey,
-        'accept': 'application/json',
-      };
+  final ProviderProxyService _proxy;
+  final bool _ownsProxy;
 
   Future<Map<String, dynamic>> _get(
     String path, {
     Map<String, dynamic>? query,
     bool timeout = true,
   }) async {
-    final uri = Uri.parse('$_baseUrl$path').replace(queryParameters: query);
-    debugPrint('[KP] GET $uri');
-    final request = _client.get(uri, headers: _headers);
+    final (operation, id) = switch (path) {
+      '/movie' => ('movie-list', null),
+      '/movie/search' => ('movie-search', null),
+      '/season' => ('seasons', null),
+      _ when RegExp(r'^/movie/\d+$').hasMatch(path) => (
+          'movie-details',
+          path.substring('/movie/'.length)
+        ),
+      _ =>
+        throw ArgumentError.value(path, 'path', 'Unsupported Kinopoisk path'),
+    };
+    debugPrint('[KP] $operation');
+    final request = _proxy.request(
+      provider: 'kinopoisk',
+      operation: operation,
+      id: id,
+      parameters: query == null ? const {} : Map<String, Object?>.from(query),
+    );
     final res = timeout ? await request.timeout(_timeout) : await request;
-    if (res.statusCode == 401 || res.statusCode == 403) {
+    if (res.statusCode == 401) {
+      throw Exception('Войдите в аккаунт, чтобы открыть каталог фильмов.');
+    }
+    if (res.statusCode == 403) {
       throw Exception(
-        'Kinopoisk.dev: неверный или отсутствующий API-токен. '
-        'Получите бесплатный токен в @kinopoiskdev_bot и пропишите его '
-        'в KinopoiskService._apiKey или передайте через '
-        '--dart-define=KINOPOISK_API_KEY=...',
+        'Kinopoisk.dev отклонил запрос. Проверьте серверный API-токен.',
       );
     }
     if (res.statusCode != 200) {
@@ -176,6 +180,6 @@ class KinopoiskService {
   }
 
   void dispose() {
-    if (_ownsClient) _client.close();
+    if (_ownsProxy) _proxy.dispose();
   }
 }

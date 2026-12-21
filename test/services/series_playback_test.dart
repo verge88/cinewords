@@ -9,6 +9,7 @@ import 'package:cinewords/models/series_episode.dart';
 import 'package:cinewords/providers/player_provider.dart';
 import 'package:cinewords/services/kinopoisk_service.dart';
 import 'package:cinewords/services/movie_embed_source.dart';
+import 'package:cinewords/services/provider_proxy_service.dart';
 import 'package:cinewords/services/subdl_service.dart';
 import 'package:cinewords/services/vidsrc_service.dart';
 
@@ -52,6 +53,13 @@ class _DelayedSubtitles extends SubdlService {
 Future<void> tick() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  ProviderProxyService createProxy(http.Client client) => ProviderProxyService(
+        client: client,
+        endpoint: 'https://proxy.example/functions/v1/provider-proxy',
+        anonKey: 'public-test-key',
+        accessToken: () => 'test-session-token',
+      );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('catalogue retains explicit and legacy series types', () {
@@ -164,7 +172,9 @@ void main() {
   test('series discovery requests type metadata and filters search results',
       () async {
     final client = MockClient((request) async {
-      if (request.url.path.endsWith('/search')) {
+      final payload = jsonDecode(request.body) as Map<String, dynamic>;
+      final parameters = payload['params'] as Map<String, dynamic>;
+      if (payload['operation'] == 'movie-search') {
         return http.Response(
             jsonEncode({
               'docs': [
@@ -184,9 +194,10 @@ void main() {
             }),
             200);
       }
-      expect(request.url.queryParameters['type'], isNull);
-      expect(request.url.queryParameters['isSeries'], isNull);
-      expect(request.url.queryParametersAll['selectFields'],
+      expect(payload['operation'], 'movie-list');
+      expect(parameters['type'], isNull);
+      expect(parameters['isSeries'], isNull);
+      expect(parameters['selectFields'],
           containsAll(['type', 'isSeries', 'genres']));
       return http.Response(
           jsonEncode({
@@ -211,7 +222,7 @@ void main() {
           }),
           200);
     });
-    final service = KinopoiskService(client: client);
+    final service = KinopoiskService(proxy: createProxy(client));
     final trending = await service.getTrendingMovies();
     expect(trending.map((movie) => movie.title), ['Series', 'Movie']);
     expect(trending.first.isSeries, isTrue);
@@ -224,8 +235,10 @@ void main() {
 
   test('movie catalog requests subsequent pages until the last page', () async {
     final client = MockClient((request) async {
-      final page = int.parse(request.url.queryParameters['page']!);
-      expect(request.url.path, '/v1.4/movie');
+      final payload = jsonDecode(request.body) as Map<String, dynamic>;
+      final parameters = payload['params'] as Map<String, dynamic>;
+      final page = int.parse(parameters['page'] as String);
+      expect(payload['operation'], 'movie-list');
       return http.Response(
         jsonEncode({
           'pages': 2,
@@ -241,7 +254,7 @@ void main() {
         200,
       );
     });
-    final service = KinopoiskService(client: client);
+    final service = KinopoiskService(proxy: createProxy(client));
 
     final first = await service.getTrendingMoviesPage(page: 1, limit: 1);
     expect(first.movies.single.title, 'Movie 1');
@@ -258,8 +271,10 @@ void main() {
       () async {
     var calls = 0;
     final client = MockClient((request) async {
-      expect(request.url.path, '/v1.4/season');
-      expect(request.url.queryParameters['movieId'], '1');
+      final payload = jsonDecode(request.body) as Map<String, dynamic>;
+      final parameters = payload['params'] as Map<String, dynamic>;
+      expect(payload['operation'], 'seasons');
+      expect(parameters['movieId'], '1');
       calls++;
       return http.Response(
           jsonEncode({
@@ -283,7 +298,8 @@ void main() {
           }),
           200);
     });
-    final seasons = await KinopoiskService(client: client).getSeasons(1);
+    final seasons =
+        await KinopoiskService(proxy: createProxy(client)).getSeasons(1);
     expect(calls, 2);
     expect(seasons.map((s) => s.number), [1, 2]);
     expect(seasons.last.episodes.map((e) => e.number), [1, 5]);

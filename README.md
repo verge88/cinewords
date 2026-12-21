@@ -79,6 +79,27 @@ flutter run --dart-define=SUBDL_API_KEY=your_key
 Keep the key out of source control. Direct subtitle URLs supplied by a video
 provider are still used before searching SubDL.
 
+## Provider API proxy
+
+Kinopoisk and YouTube Data API requests go through the authenticated Supabase
+Edge Function `provider-proxy`. The upstream API keys must only be stored in
+Supabase Edge Function Secrets as `KINOPOISK_API_KEY` and `YOUTUBE_API_KEY`.
+Rotate any keys that were previously committed to source control.
+
+After adding the secrets in the Supabase Dashboard, link the local project and
+deploy the rate-limit migration and function:
+
+```sh
+supabase login
+supabase link --project-ref <project-ref>
+supabase db push
+supabase functions deploy provider-proxy
+```
+
+The function accepts requests only from signed-in users, limits each account
+to 60 requests per minute, and only forwards the supported Kinopoisk and YouTube
+operations. Do not put upstream API keys in the Flutter app or web build.
+
 When SubDL has no track, the movie WebView automatically reads the embedded
 player's English/Russian captions (HTML text tracks and JW Player VTT/SRT files).
 Requests run inside the player frame, retaining normal browser session and CORS
