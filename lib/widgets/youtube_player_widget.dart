@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'youtube_web_frame_stub.dart'
+    if (dart.library.js_interop) 'youtube_web_frame.dart';
 
 // Android applicationId and iOS bundle identifier. The local wrapper supplies
 // the app's origin as the Referer for the official YouTube iframe.
@@ -93,10 +96,23 @@ class YouTubePlayerWidget extends StatefulWidget {
 
 class YouTubePlayerWidgetState extends State<YouTubePlayerWidget> {
   InAppWebViewController? _controller;
+  final _webKey = GlobalKey<WebYoutubeFrameState>();
   Timer? _timeout;
   String? _error;
   bool _ready = false;
   bool? _playing;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) _startTimeout();
+  }
+
+  void _startTimeout() {
+    _timeout?.cancel();
+    _timeout =
+        Timer(const Duration(seconds: 20), () => _fail('YouTube не отвечает'));
+  }
 
   @override
   void didUpdateWidget(covariant YouTubePlayerWidget oldWidget) {
@@ -115,11 +131,62 @@ class YouTubePlayerWidgetState extends State<YouTubePlayerWidget> {
     }
   }
 
-  Future<void> seekTo(double seconds) => _command('seekTo($seconds,true)');
-  Future<void> play() => _command('playVideo()');
-  Future<void> pause() => _command('pauseVideo()');
-  Future<void> setPlaybackRate(double rate) =>
-      _command('setPlaybackRate($rate)');
+  Future<void> seekTo(double seconds) async {
+    if (kIsWeb) {
+      _webKey.currentState?.command('seek', seconds);
+    } else {
+      await _command('seekTo($seconds,true)');
+    }
+  }
+
+  Future<void> play() async {
+    if (kIsWeb) {
+      _webKey.currentState?.command('play');
+    } else {
+      await _command('playVideo()');
+    }
+  }
+
+  Future<void> pause() async {
+    if (kIsWeb) {
+      _webKey.currentState?.command('pause');
+    } else {
+      await _command('pauseVideo()');
+    }
+  }
+
+  Future<void> setPlaybackRate(double rate) async {
+    if (kIsWeb) {
+      _webKey.currentState?.command('rate', rate);
+    } else {
+      await _command('setPlaybackRate($rate)');
+    }
+  }
+
+  void _reportState(num position, num duration, num state) {
+    if (!mounted || _error != null) return;
+    if (!_ready) {
+      _ready = true;
+      _timeout?.cancel();
+      if (widget.playbackRate != 1) setPlaybackRate(widget.playbackRate);
+    }
+    widget.onPositionChanged
+        ?.call(Duration(milliseconds: (position * 1000).round()));
+    widget.onDurationChanged
+        ?.call(Duration(milliseconds: (duration * 1000).round()));
+    if (_playing != (state == 1)) {
+      _playing = state == 1;
+      widget.onPlayingChanged?.call(_playing!);
+    }
+  }
+
+  void _reportWebError(Object? code) {
+    _fail(switch (code) {
+      101 || 150 => 'Автор запретил просмотр на других сайтах.',
+      100 => 'Видео удалено или доступ ограничен.',
+      _ => 'Не удалось загрузить видео YouTube (код $code).',
+    });
+  }
 
   void _fail(String message) {
     if (!mounted || _error != null) return;
@@ -194,7 +261,10 @@ class YouTubePlayerWidgetState extends State<YouTubePlayerWidget> {
                     const SizedBox(height: 8),
                     Wrap(alignment: WrapAlignment.center, children: [
                       TextButton(
-                          onPressed: () => setState(() => _error = null),
+                          onPressed: () {
+                            if (kIsWeb) _startTimeout();
+                            setState(() => _error = null);
+                          },
                           style: TextButton.styleFrom(
                               foregroundColor: Colors.white),
                           child: const Text('Повторить')),
@@ -203,6 +273,17 @@ class YouTubePlayerWidgetState extends State<YouTubePlayerWidget> {
                           child: const Text('Открыть в YouTube')),
                     ])
                   ]))));
+    }
+    if (kIsWeb) {
+      return WebYoutubeFrame(
+        key: _webKey,
+        videoId: widget.videoId,
+        autoPlay: widget.autoPlay,
+        initialPosition: widget.initialPosition,
+        showControls: widget.showControls,
+        onState: _reportState,
+        onError: _reportWebError,
+      );
     }
     return InAppWebView(
       initialData: InAppWebViewInitialData(

@@ -129,6 +129,10 @@ class StreamService {
     String videoId, {
     String? quality,
   }) async {
+    if (kIsWeb && _transport == null) {
+      throw UnsupportedError(
+          'В браузере видео YouTube открывается во встроенном плеере.');
+    }
     final requestedQuality =
         quality == null || quality == 'Auto' ? null : quality;
 

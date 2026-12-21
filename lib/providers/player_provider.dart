@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' show min, max;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../models/subtitle_line.dart';
 import '../models/video_item.dart';
@@ -178,8 +179,9 @@ class PlayerProvider extends ChangeNotifier {
       _russianSubs = tracks.last;
       _isLoadingSubs = false;
       if (_englishSubs.isEmpty) {
-        _subtitleError =
-            'YouTube ограничил загрузку реплик. Включите субтитры в плеере YouTube.';
+        _subtitleError = kIsWeb
+            ? 'Сохранённых реплик нет. Включите субтитры в плеере YouTube.'
+            : 'YouTube ограничил загрузку реплик. Включите субтитры в плеере YouTube.';
       }
       _syncPosition(_position);
       notifyListeners();

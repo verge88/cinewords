@@ -6,6 +6,7 @@ import '../models/searx_video.dart';
 import '../models/video_item.dart';
 import 'archive_org_service.dart';
 import 'ddgs_service.dart';
+import 'youtube_data_service.dart';
 
 enum VideoSource {
   youtube('YouTube'),
@@ -34,7 +35,9 @@ class OpenVideoService {
   final _client = http.Client();
   final _archive = ArchiveOrgService();
   final _ddgs = DdgsService();
-  final _yt = YoutubeExplode();
+  final _yt = kIsWeb ? null : YoutubeExplode();
+  final _webYoutube = kIsWeb ? YouTubeDataService() : null;
+  String? _webPageToken;
   VideoSearchList? _cursor;
   int _offset = 0;
   static const _size = 12;
@@ -94,8 +97,29 @@ class OpenVideoService {
       case VideoSource.ddgs:
         return _ddgs.searchVideos(q, page: page);
       case VideoSource.youtube:
+        if (kIsWeb) {
+          if (page > 1 && _webPageToken == null) return result([], false);
+          final response = await _webYoutube!.searchVideos(q,
+              maxResults: _size, pageToken: page == 1 ? null : _webPageToken);
+          _webPageToken = response.nextPageToken;
+          return result([
+            for (final video in response.videos)
+              SearxVideo(
+                title: video.title,
+                url: Uri.https(
+                        'www.youtube.com', '/watch', {'v': video.youtubeId})
+                    .toString(),
+                engine: source.label,
+                author: video.channelName,
+                thumbnailUrl: video.thumbnailUrl,
+                length: video.durationSec == null
+                    ? null
+                    : Duration(seconds: video.durationSec!),
+              )
+          ], _webPageToken != null);
+        }
         final hits =
-            page == 1 ? await _yt.search.search(q) : await _cursor?.nextPage();
+            page == 1 ? await _yt!.search.search(q) : await _cursor?.nextPage();
         _cursor = hits;
         if (hits == null) return result([], false);
         return result([
@@ -235,6 +259,7 @@ class OpenVideoService {
     _client.close();
     _archive.dispose();
     _ddgs.dispose();
-    _yt.close();
+    _yt?.close();
+    _webYoutube?.dispose();
   }
 }

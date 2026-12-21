@@ -59,8 +59,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool get _canEmbed =>
       widget.video.sourceType == 'youtube' &&
       RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(widget.video.youtubeId) &&
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
+      (kIsWeb ||
+          defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
   Duration get _position => _embedded ? _pp.position : _player.state.position;
@@ -111,7 +111,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _startTracks(VideoItem video) {
     if (_tracksStarted) return;
     _tracksStarted = true;
-    unawaited(_pp.loadVideo(video, cacheOnly: _streamService.limited));
+    unawaited(_pp.loadVideo(video,
+        cacheOnly: _streamService.limited ||
+            (kIsWeb && video.sourceType == 'youtube')));
   }
 
   void _useEmbed({bool automatic = false, Duration? resume, bool? play}) {
@@ -169,7 +171,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _switchToNative() async {
-    if (!_embedded || _switching) return;
+    if (kIsWeb || !_embedded || _switching) return;
     final epoch = ++_mediaEpoch;
     setState(() => _switching = true);
     Duration? resume;
@@ -349,6 +351,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     String? audioUrl;
     try {
+      if (kIsWeb && _canEmbed) {
+        _useEmbed();
+        return;
+      }
       String url;
       Map<String, String>? headers;
       VideoItem effectiveVideo = widget.video;
@@ -899,10 +905,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 }
               },
               itemBuilder: (_) => [
-                CheckedPopupMenuItem(
-                    value: 'native',
-                    checked: !_embedded,
-                    child: const Text('Плеер CineWords')),
+                if (!kIsWeb)
+                  CheckedPopupMenuItem(
+                      value: 'native',
+                      checked: !_embedded,
+                      child: const Text('Плеер CineWords')),
                 CheckedPopupMenuItem(
                     value: 'youtube',
                     checked: _embedded,
@@ -910,10 +917,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 const PopupMenuDivider(),
                 const PopupMenuItem(
                     value: 'external', child: Text('Открыть в YouTube')),
-                const PopupMenuItem(value: 'proxy', child: Text('Прокси')),
+                if (!kIsWeb)
+                  const PopupMenuItem(value: 'proxy', child: Text('Прокси')),
               ],
             )
-          else
+          else if (!kIsWeb)
             IconButton(
               tooltip: 'Прокси',
               icon: const Icon(Icons.vpn_key_rounded),
@@ -940,7 +948,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   if (pp.isAutoTranslating) _autoTranslateBanner(cs),
                   if (_embedded &&
                       pp.subtitleError != null &&
-                      _streamService.limited)
+                      (kIsWeb || _streamService.limited))
                     Padding(
                         padding: const EdgeInsets.all(12),
                         child: Text(pp.subtitleError!,
@@ -1239,7 +1247,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
           ],
           const SizedBox(height: 12),
-          if (_embedded)
+          if (_embedded && !kIsWeb)
             OutlinedButton.icon(
               onPressed: _switching ? null : _switchToNative,
               icon: const Icon(Icons.video_settings_rounded),

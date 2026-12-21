@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>YouTube video player</title>
+  <style>html,body,#player{margin:0;width:100%;height:100%;background:#000;overflow:hidden;border:0}</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+'use strict';
+const args = new URLSearchParams(location.search);
+const id = args.get('id') || '';
+const play = args.get('autoplay') !== '0';
+const start = Math.max(0, Number(args.get('start')) || 0);
+const channel = 'cinewords-youtube';
+let player, ready = false, timer, last = '';
+function send(type, fields) {
+  parent.postMessage(JSON.stringify({channel, type, ...fields}), location.origin);
+}
+function report() {
+  if (!ready) return;
+  const state = {
+    position: player.getCurrentTime() || 0,
+    duration: player.getDuration() || 0,
+    state: player.getPlayerState()
+  };
+  const key = JSON.stringify(state);
+  if (key === last) return;
+  last = key;
+  send('state', state);
+}
+function fail(code) {
+  ready = false;
+  clearInterval(timer);
+  send('error', {code});
+}
+function onYouTubeIframeAPIReady() {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) { fail(2); return; }
+  player = new YT.Player('player', {
+    width: '100%', height: '100%', videoId: id,
+    playerVars: {origin: location.origin, playsinline: 1, controls: args.get('controls') === '0' ? 0 : 1,
+      autoplay: Number(play), start: Math.floor(start), fs: 1},
+    events: {
+      onReady() { ready = true; report(); timer = setInterval(report, 150); },
+      onStateChange: report,
+      onError(event) { fail(event.data); }
+    }
+  });
+}
+window.addEventListener('message', event => {
+  if (!ready || event.origin !== location.origin || event.source !== parent || typeof event.data !== 'string') return;
+  let m;
+  try { m = JSON.parse(event.data); } catch (_) { return; }
+  if (!m || m.channel !== channel) return;
+  switch (m.action) {
+    case 'play': player.playVideo(); break;
+    case 'pause': player.pauseVideo(); break;
+    case 'seek': if (Number.isFinite(m.value) && m.value >= 0) player.seekTo(m.value, true); break;
+    case 'rate': if (Number.isFinite(m.value) && m.value >= 0.25 && m.value <= 4) player.setPlaybackRate(m.value); break;
+  }
+});
+window.addEventListener('pagehide', () => clearInterval(timer));
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="fail('network')"></script>
+</body>
+</html>
