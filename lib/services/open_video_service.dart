@@ -7,16 +7,26 @@ import '../models/video_item.dart';
 import 'archive_org_service.dart';
 import 'ddgs_service.dart';
 import 'youtube_data_service.dart';
+import 'web_video_search_service.dart';
 
 enum VideoSource {
   youtube('YouTube'),
   archive('Internet Archive'),
   commons('Wikimedia Commons'),
   nasa('NASA'),
+  peertube('PeerTube / SepiaSearch'),
+  dailymotion('Dailymotion'),
+  web('SearXNG'),
   ddgs('DDGS');
 
   const VideoSource(this.label);
   final String label;
+
+  bool get available => switch (this) {
+        VideoSource.ddgs => const String.fromEnvironment('DDGS_BASE_URL') != '',
+        VideoSource.web => WebVideoSearchService.searxBase.isNotEmpty,
+        _ => true,
+      };
 }
 
 /// One session per query, so pagination tokens cannot cross searches.
@@ -25,14 +35,13 @@ class OpenVideoService {
       : _active = source == null
             ? {
                 for (final s in VideoSource.values)
-                  if (s != VideoSource.ddgs ||
-                      const String.fromEnvironment('DDGS_BASE_URL') != '')
-                    s
+                  if (s.available) s
               }
             : {source};
 
   final Set<VideoSource> _active;
   final _client = http.Client();
+  late final _webSearch = WebVideoSearchService(_client);
   final _archive = ArchiveOrgService();
   final _ddgs = DdgsService();
   final _yt = kIsWeb ? null : YoutubeExplode();
@@ -44,6 +53,11 @@ class OpenVideoService {
 
   Future<DdgsPage> searchVideos(String query,
       {int page = 1, void Function(List<SearxVideo>)? onFirst}) async {
+    final link = WebVideoSearchService.fromLink(query);
+    if (link != null) {
+      return DdgsPage(
+          videos: page == 1 ? [link] : [], page: page, hasMore: false);
+    }
     final batches = <List<SearxVideo>>[];
     var succeeded = false;
     Future<void> run(VideoSource source) async {
@@ -94,6 +108,12 @@ class OpenVideoService {
     DdgsPage result(List<SearxVideo> videos, bool more) =>
         DdgsPage(videos: videos, page: page, hasMore: more);
     switch (source) {
+      case VideoSource.peertube:
+        return _webSearch.peerTube(q, page);
+      case VideoSource.dailymotion:
+        return _webSearch.dailymotion(q, page);
+      case VideoSource.web:
+        return _webSearch.web(q, page);
       case VideoSource.ddgs:
         return _ddgs.searchVideos(q, page: page);
       case VideoSource.youtube:
@@ -164,6 +184,7 @@ class OpenVideoService {
           'prop': 'imageinfo',
           'iiprop': 'url|mime',
           'iiurlwidth': '480',
+          'origin': '*',
         }));
         final rows = (json['query']?['pages'] as List?) ?? [];
         final next = json['continue']?['gsroffset'];

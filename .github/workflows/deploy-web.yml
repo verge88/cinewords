@@ -28,8 +28,12 @@ jobs:
         run: |
           node test/services/youtube_iframe_test.cjs
           node test/services/youtube_web_iframe_test.cjs
+      - name: Test video search providers
+        run: flutter test test/services/web_video_search_service_test.dart
       - name: Build Flutter Web
-        run: flutter build web --release --base-href /cinewords/
+        env:
+          SEARXNG_BASE_URL: ${{ vars.SEARXNG_BASE_URL }}
+        run: flutter build web --release --base-href /cinewords/ --dart-define="SEARXNG_BASE_URL=$SEARXNG_BASE_URL"
       - name: Verify build
         run: |
           test -s build/web/index.html

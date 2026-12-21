@@ -127,7 +127,8 @@ class SearxVideo extends Equatable {
   /// нативным [PlayerScreen] вместе с транскриптом и словарём.
   String? get youtubeId {
     final uri = Uri.tryParse(url);
-    if (uri == null) return null;
+    if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty)
+      return null;
 
     final host = uri.host.toLowerCase();
     final segments = uri.pathSegments;
@@ -135,16 +136,15 @@ class SearxVideo extends Equatable {
     bool looksLikeId(String value) =>
         RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(value);
 
-    if (host.endsWith('youtu.be')) {
+    if (host == 'youtu.be') {
       final id = segments.isNotEmpty ? segments.first : '';
       return looksLikeId(id) ? id : null;
     }
 
-    final isYoutubeLike = host.endsWith('youtube.com') ||
-        host.endsWith('youtube-nocookie.com') ||
-        host.contains('invidious') ||
-        host.contains('piped') ||
-        host.contains('yewtu.be');
+    final isYoutubeLike = host == 'youtube.com' ||
+        host.endsWith('.youtube.com') ||
+        host == 'youtube-nocookie.com' ||
+        host.endsWith('.youtube-nocookie.com');
 
     if (!isYoutubeLike) return null;
 
@@ -163,6 +163,51 @@ class SearxVideo extends Equatable {
   }
 
   bool get isYoutube => youtubeId != null;
+
+  /// Official embed URLs; unknown pages can always be opened at the source.
+  Uri? get embedUri {
+    final source = Uri.tryParse(url);
+    if (source == null ||
+        source.scheme != 'https' ||
+        source.host.isEmpty ||
+        source.userInfo.isNotEmpty) return null;
+    final host = source.host.toLowerCase();
+    final parts = source.pathSegments.where((part) => part.isNotEmpty).toList();
+    final id = parts.isEmpty ? '' : parts.last;
+    final validId = RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id);
+    bool domain(String name) => host == name || host.endsWith('.$name');
+    if (domain('dailymotion.com') && validId && parts.contains('video') ||
+        host == 'dai.ly' && validId && parts.length == 1) {
+      return Uri.https(
+          'www.dailymotion.com', '/embed/video/$id', {'autoplay': '1'});
+    }
+    if (domain('vimeo.com') && RegExp(r'^\d+$').hasMatch(id)) {
+      return Uri.https('player.vimeo.com', '/video/$id', {'autoplay': '1'});
+    }
+    if (domain('rutube.ru') && validId && parts.contains('video')) {
+      return Uri.https('rutube.ru', '/play/embed/$id', {'autoplay': '1'});
+    }
+    if (domain('archive.org') && validId && parts.contains('details')) {
+      return Uri.https('archive.org', '/embed/$id', {'autoplay': '1'});
+    }
+    final frame = Uri.tryParse(iframeSrc ?? '');
+    if (frame != null &&
+        frame.scheme == 'https' &&
+        frame.userInfo.isEmpty &&
+        frame.origin == source.origin &&
+        RegExp(r'^/(videos/embed|embed)/[A-Za-z0-9_-]+/?$')
+            .hasMatch(frame.path)) {
+      return frame;
+    }
+    if (validId &&
+        parts.length == 3 &&
+        parts[0] == 'videos' &&
+        (parts[1] == 'watch' || parts[1] == 'embed')) {
+      return source.replace(
+          path: '/videos/embed/$id', queryParameters: {'autoplay': '1'});
+    }
+    return null;
+  }
 
   /// Встраиваемый URL для WebView: сначала `iframe_src` от движка,
   /// иначе просто страница результата.

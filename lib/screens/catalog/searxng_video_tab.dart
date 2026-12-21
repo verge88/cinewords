@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../widgets/catalog_thumbnail.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/searx_video.dart';
 import '../../services/open_video_service.dart';
@@ -176,6 +177,17 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
         ));
   }
 
+  Future<void> _searchInternet() async {
+    final text = _searchController.text.trim();
+    final query = text.isEmpty ? _query : text;
+    final uri = Uri.https('yandex.ru', '/video/search', {'text': query});
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
+        mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Не удалось открыть поиск в интернете')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -184,7 +196,7 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
           padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
           child: SearchBar(
             controller: _searchController,
-            hintText: 'Поиск видео в интернете',
+            hintText: 'Название ролика или ссылка HTTPS',
             leading: PopupMenuButton<String>(
               tooltip: _source?.label ?? 'Источник видео',
               icon: Icon(
@@ -192,7 +204,8 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
               initialValue: _source?.name ?? 'all',
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'all', child: Text('Все источники')),
-                for (final source in VideoSource.values)
+                for (final source
+                    in VideoSource.values.where((source) => source.available))
                   PopupMenuItem(value: source.name, child: Text(source.label)),
               ],
               onSelected: (name) {
@@ -214,6 +227,11 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
               _search(trimmed.isEmpty ? _defaultQuery : trimmed);
             },
             trailing: [
+              IconButton(
+                tooltip: 'Поиск Яндекс Видео в интернете',
+                icon: const Icon(Icons.language),
+                onPressed: _searchInternet,
+              ),
               if (_searchController.text.isNotEmpty)
                 IconButton(
                   icon: const Icon(Icons.clear),
@@ -225,6 +243,16 @@ class _SearxngVideoTabState extends State<SearxngVideoTab> {
                 ),
             ],
           ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                  onPressed: _searchInternet,
+                  icon: const Icon(Icons.travel_explore, size: 18),
+                  label:
+                      const Text('Искать по всему интернету (Яндекс Видео)'))),
         ),
         SizedBox(
           height: 54,
@@ -330,6 +358,9 @@ class _SearxVideoTile extends StatelessWidget {
     final meta = [
       if (video.author != null && video.author!.isNotEmpty) video.author!,
       if (video.engine != null && video.engine!.isNotEmpty) video.engine!,
+      if (video.engine != Uri.tryParse(video.url)?.host &&
+          Uri.tryParse(video.url)?.host.isNotEmpty == true)
+        Uri.parse(video.url).host,
       if (video.publishedDate != null)
         '${video.publishedDate!.day.toString().padLeft(2, '0')}.'
             '${video.publishedDate!.month.toString().padLeft(2, '0')}.'
