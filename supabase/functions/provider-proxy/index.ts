@@ -137,25 +137,27 @@ function addParameters(
   }
 }
 
-function getUserId(authorization: string): string | null {
+async function getUserId(authorization: string): Promise<string | null> {
+  const projectUrl = Deno.env.get("SUPABASE_URL");
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  if (!projectUrl || !anonKey) return null;
   try {
-    const token = authorization.split(/\s+/)[1];
-    const encoded = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=");
-    const bytes = Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
-    const payload = JSON.parse(new TextDecoder().decode(bytes));
-    const userId = payload.sub;
-    return typeof userId === "string" &&
+    const response = await fetch(`${projectUrl}/auth/v1/user`, {
+      headers: { "apikey": anonKey, "Authorization": authorization },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const user = await response.json();
+    return typeof user.id === "string" &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          userId,
+          user.id,
         )
-      ? userId
+      ? user.id
       : null;
   } catch {
     return null;
   }
 }
-
 async function consumeQuota(userId: string): Promise<boolean | null> {
   const projectUrl = Deno.env.get("SUPABASE_URL");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -171,6 +173,7 @@ async function consumeQuota(userId: string): Promise<boolean | null> {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ p_user_id: userId, p_limit: 60 }),
+      signal: AbortSignal.timeout(8_000),
     },
   );
   if (!response.ok) return null;
@@ -231,7 +234,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return new Response("Invalid movie id", { status: 400, headers });
   }
 
-  const path = operations[provider]?.[operation]?.(id);
+  const providerOperations = Object.hasOwn(operations, provider) ? operations[provider] : undefined;
+  const path = providerOperations && Object.hasOwn(providerOperations, operation)
+    ? providerOperations[operation](id)
+    : null;
   if (!path) {
     return new Response("Unsupported provider operation", {
       status: 400,
@@ -256,7 +262,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
     });
   }
 
-  const userId = getUserId(request.headers.get("authorization")!);
+  const userId = await getUserId(request.headers.get("authorization")!);
   if (!userId) {
     return new Response("Invalid user session", { status: 401, headers });
   }
@@ -282,6 +288,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return new Response("Invalid provider parameters", { status: 400, headers });
   }
 
+  // Google accepts an API key on public YouTube Data API requests.
+  if (provider === "youtube") upstream.searchParams.set("key", apiKey);
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
   try {
@@ -292,7 +301,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
       signal: controller.signal,
       redirect: "error",
     });
-    const body = await response.text();
+    const body = (await response.text()).replaceAll(apiKey, "[redacted]")
+      .replaceAll(encodeURIComponent(apiKey), "[redacted]");
     return new Response(body, {
       status: response.status,
       headers: {
