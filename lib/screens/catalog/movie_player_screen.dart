@@ -82,6 +82,7 @@ class _MoviePlayerScreenState extends State<MoviePlayerScreen> {
       title: movie.title,
       sourceType: 'direct',
       videoUrl: stream.videoUrl,
+      subtitleUrlRu: stream.subtitleUrlRu,
       subtitleUrl: stream.subtitleUrl,
       description: movie.overview,
       thumbnailUrl: movie.posterUrl,

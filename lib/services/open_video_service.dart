@@ -252,6 +252,7 @@ class OpenVideoService {
       return item.copyWith(
           sourceType: 'direct',
           videoUrl: stream.videoUrl,
+          subtitleUrlRu: stream.subtitleUrlRu,
           subtitleUrl: stream.subtitleUrl);
     }
     if (video.nasaId != null) {

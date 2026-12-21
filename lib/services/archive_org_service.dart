@@ -10,7 +10,9 @@ import '../models/movie_page.dart';
 class ArchiveStream {
   final String videoUrl;
   final String? subtitleUrl;
-  const ArchiveStream({required this.videoUrl, this.subtitleUrl});
+  final String? subtitleUrlRu;
+  const ArchiveStream(
+      {required this.videoUrl, this.subtitleUrl, this.subtitleUrlRu});
 }
 
 /// Каталог фильмов с archive.org (Internet Archive).
@@ -134,7 +136,7 @@ class ArchiveOrgService {
 
     String? bestVideo;
     int bestVideoSize = 0;
-    String? bestSub;
+    String? bestSub, russian, unlabeled;
 
     bool isVideoFile(String name, String format) {
       final n = name.toLowerCase();
@@ -161,8 +163,19 @@ class ArchiveOrgService {
         bestVideo = name;
         bestVideoSize = size;
       }
-      if (bestSub == null && isSubFile(name)) {
-        bestSub = name;
+      if (isSubFile(name)) {
+        final tag =
+            RegExp(r'(?:^|[._ -])([a-z]{2,3}|english|russian)\.(srt|vtt)$')
+                .firstMatch(name.toLowerCase())
+                ?.group(1);
+        final lang = (m['language'] ?? tag ?? '').toString().toLowerCase();
+        if (['ru', 'rus', 'russian'].contains(lang)) {
+          russian ??= name;
+        } else if (['en', 'eng', 'english'].contains(lang)) {
+          bestSub ??= name;
+        } else if (lang.isEmpty) {
+          unlabeled ??= name;
+        }
       }
     }
 
@@ -173,7 +186,9 @@ class ArchiveOrgService {
     String fileUrl(String name) =>
         '$_base/download/$archiveId/${Uri.encodeComponent(name)}';
 
+    bestSub ??= unlabeled;
     return ArchiveStream(
+      subtitleUrlRu: russian == null ? null : fileUrl(russian),
       videoUrl: fileUrl(bestVideo),
       subtitleUrl: bestSub != null ? fileUrl(bestSub) : null,
     );
