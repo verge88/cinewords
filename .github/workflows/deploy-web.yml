@@ -44,6 +44,12 @@ jobs:
           test -s build/web/youtube_player.html
           test -s build/web/stream_quality.js
           grep -F '<base href="/cinewords/">' build/web/index.html
+      - name: Check HLS quality switching in Chrome
+        run: |
+          mkdir -p "$RUNNER_TEMP/hls-test"
+          cp test/services/hls_browser_test.html build/web/stream_quality.js build/web/assets/packages/media_kit/assets/web/hls*.js "$RUNNER_TEMP/hls-test/"
+          google-chrome --headless --disable-gpu --virtual-time-budget=5000 --dump-dom "file://$RUNNER_TEMP/hls-test/hls_browser_test.html" > "$RUNNER_TEMP/hls-result.html"
+          grep -F '360p|720p manual=true level=1 auto=false reset=true auto=true' "$RUNNER_TEMP/hls-result.html" || { cat "$RUNNER_TEMP/hls-result.html"; exit 1; }
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web

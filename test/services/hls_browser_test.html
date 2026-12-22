@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<body>
+<pre id="result">pending</pre><video></video>
+<script src="stream_quality.js"></script>
+<script src="hls1.4.10.js"></script>
+<script>
+const out=document.querySelector('pre');
+window.onerror=(msg)=>{out.textContent=msg;};
+const video=document.querySelector('video');
+window['$com.alexmercerind.media_kit.instances']={1:video};
+const hls=new Hls({autoStartLoad:false});
+const manifest='#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nhttps://example.invalid/low.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720\nhttps://example.invalid/high.m3u8\n';
+hls.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)out.textContent=data.details;});
+hls.on(Hls.Events.MANIFEST_PARSED,()=>{
+out.textContent=cineQualityLevels(1);
+out.textContent+=' manual='+cineQualitySelect(1,'720p')+' level='+hls.manualLevel+' auto='+hls.autoLevelEnabled;
+out.textContent+=' reset='+cineQualitySelect(1,'')+' auto='+hls.autoLevelEnabled;
+});
+hls.loadSource(URL.createObjectURL(new Blob([manifest],{type:'application/vnd.apple.mpegurl'})));
+hls.attachMedia(video);
+</script>
