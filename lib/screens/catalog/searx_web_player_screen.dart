@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/searx_video.dart';
+import '../../widgets/player/quality_menu.dart';
 import '../../models/subtitle_line.dart';
 import '../../services/source_captions.dart';
 import 'package:http/http.dart' as http;
@@ -38,6 +39,7 @@ class SearxWebPlayerScreen extends StatelessWidget {
           Text(host, style: Theme.of(context).textTheme.bodySmall),
         ]),
         actions: [
+          if (embed != null) SourceQualityButton(source: host),
           IconButton(
               tooltip: 'Открыть на сайте источника',
               onPressed: () => _openExternally(context),

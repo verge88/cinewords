@@ -12,6 +12,7 @@ class QualityMenuPanel extends StatelessWidget {
     this.allowAuto = true,
     required this.selected,
     required this.onSelected,
+    this.onSourceTap,
     this.maxHeight = 232,
     this.width = 184,
   });
@@ -19,6 +20,7 @@ class QualityMenuPanel extends StatelessWidget {
   /// Список вида ['1080p', '720p', ...]. 'Auto' отфильтруется автоматически.
   final List<String> qualities;
   final bool allowAuto;
+  final VoidCallback? onSourceTap;
 
   /// null == авто-режим.
   final String? selected;
@@ -42,7 +44,10 @@ class QualityMenuPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final items = <String?>[if (allowAuto) null, ..._sorted];
+    final items = <String?>[
+      if (allowAuto && _sorted.isNotEmpty) null,
+      ..._sorted
+    ];
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
@@ -86,13 +91,19 @@ class QualityMenuPanel extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
                     child: Text(
-                      'Другие варианты недоступны',
+                      onSourceTap == null
+                          ? 'Источник не передал варианты качества.'
+                          : 'Выберите качество в настройках плеера источника.',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.55),
+                        color: Colors.white.withValues(alpha: 0.87),
                         fontSize: 11,
                       ),
                     ),
                   ),
+                if (_sorted.isEmpty && onSourceTap != null)
+                  TextButton(
+                      onPressed: onSourceTap,
+                      child: const Text('Показать плеер источника')),
               ],
             ),
           ),
@@ -138,4 +149,21 @@ class _QualityTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Cross-origin embeds can expose their own settings even without a control API.
+class SourceQualityButton extends StatelessWidget {
+  const SourceQualityButton({super.key, this.source = 'источника'});
+  final String source;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: 'Качество',
+        icon: const Icon(Icons.high_quality_rounded),
+        onPressed: () => ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+              content: Text(
+                  'В плеере $source нажмите ⚙ → «Качество». Если пункта нет, источник сам выбирает разрешение.'))),
+      );
 }

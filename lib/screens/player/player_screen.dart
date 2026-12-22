@@ -16,6 +16,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/video_provider.dart';
 import '../../providers/vocabulary_provider.dart';
 import '../../services/movie_stream_service.dart';
+import '../../services/stream_quality.dart';
 import '../../widgets/player/player_glass.dart';
 import '../../services/picture_in_picture_service.dart';
 import '../../services/stream_service.dart';
@@ -24,6 +25,7 @@ import '../../services/tts_service.dart';
 import '../../widgets/dual_subtitles_widget.dart' show TappableSubtitleText;
 import '../../widgets/player/custom_video_controls.dart';
 import '../../widgets/player/player_settings_sheet.dart';
+import '../../widgets/player/quality_menu.dart';
 import '../../widgets/player/player_video_layout.dart';
 import '../../widgets/word_tap_overlay.dart';
 import '../../widgets/youtube_player_widget.dart';
@@ -230,6 +232,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final ValueNotifier<bool> _changingQuality = ValueNotifier<bool>(false);
 
   int _qualityRequestId = 0;
+  StreamQuality? _hlsQuality;
   String? _movieMaster;
   Map<String, String> _movieLevels = {};
 
@@ -410,6 +413,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       } else if (widget.video.sourceType == 'direct' &&
           widget.video.videoUrl != null) {
         url = widget.video.videoUrl!;
+        _movieMaster = url;
+        _movieLevels = {};
         _pp.setAvailableQualities(const []);
       } else {
         debugPrint('[Player] Getting stream for ${widget.video.youtubeId}...');
@@ -439,6 +444,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _currentAudioUrl = audioUrl;
       _currentMediaUrl = url;
       _currentMediaHeaders = headers;
+      _hlsQuality = null;
+      if (widget.video.sourceType == 'direct' ||
+          widget.video.sourceType == 'vidapi') {
+        bool active() =>
+            mounted &&
+            epoch == _mediaEpoch &&
+            !_embedded &&
+            !_changingQuality.value &&
+            _currentMediaUrl == url;
+        unawaited(StreamQuality.discover(_player, url, headers, active)
+            .then((result) {
+          if (!active() ||
+              result.variants.isEmpty ||
+              _pp.selectedQuality != null) return;
+          _hlsQuality = result;
+          _movieLevels = result.variants;
+          _pp.setAvailableQualities(_movieLevels.keys.toList());
+        }));
+      }
 
       // null соответствует Auto в PlayerSettingsSheet и в меню кнопки HQ.
       _pp.setSelectedQuality(null);
@@ -474,11 +498,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // null означает Auto.
     final requestedQuality = newQuality == 'Auto' ? null : newQuality;
 
-    if (requestedQuality == _pp.selectedQuality ||
-        widget.video.sourceType == 'direct') {
+    if (requestedQuality == _pp.selectedQuality) return;
+    if (_hlsQuality?.handle != null) {
+      if (_hlsQuality!.select(requestedQuality)) {
+        _pp.setSelectedQuality(requestedQuality);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Не удалось изменить качество')));
+      }
       return;
     }
-    final movie = widget.video.sourceType == 'vidapi';
+    final movie = widget.video.sourceType == 'vidapi' ||
+        widget.video.sourceType == 'direct';
     final movieUrl = requestedQuality == null
         ? _movieMaster
         : _movieLevels[requestedQuality];
@@ -733,9 +764,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       isScrollControlled: true,
       builder: (_) => PlayerSettingsSheet(
           player: _embedded ? null : _player,
-          onQualityChanged: _embedded || _pp.availableQualities.isEmpty
-              ? null
-              : _changeQuality,
+          onQualityChanged: _embedded ? null : _changeQuality,
           onSpeedChanged: (rate) {
             if (!_embedded) _player.setRate(rate);
           }),
@@ -846,6 +875,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         titleSpacing: 0,
         title: const SizedBox.shrink(),
         actions: [
+          if (_embedded) const SourceQualityButton(source: 'YouTube'),
           if (_embedded)
             PopupMenuButton<double>(
               icon: const Icon(Icons.speed_rounded),

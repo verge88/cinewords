@@ -66,6 +66,41 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+  testWidgets('HQ stays available before levels arrive', (tester) async {
+    final state = ValueNotifier<PlaybackSnapshot>((
+      position: Duration.zero,
+      duration: Duration.zero,
+      buffer: Duration.zero,
+      playing: false,
+      buffering: false
+    ));
+    addTearDown(state.dispose);
+    final embedded =
+        EmbeddedPlayback(state: state, toggle: () {}, seek: (_) {});
+    String? selected;
+    Widget build(List<String> levels) => MaterialApp(
+        home: Scaffold(
+            body: CustomVideoControls(
+                title: 'Stream',
+                isFullscreen: false,
+                embedded: embedded,
+                onBackTap: () {},
+                onToggleFullscreen: () {},
+                onSettingsTap: () {},
+                qualities: levels,
+                onQualityChanged: (q) => selected = q)));
+    await tester.pumpWidget(build([]));
+    await tester.tap(find.text('HQ'));
+    await tester.pumpAndSettle();
+    expect(find.text('Источник не передал варианты качества.'), findsOneWidget);
+    expect(find.text('Авто'), findsNothing);
+    await tester.pumpWidget(build(['720p', '360p']));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('720p'));
+    expect(selected, '720p');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('quality can be changed from the compact control panel',
       (tester) async {
     tester.view.devicePixelRatio = 1;

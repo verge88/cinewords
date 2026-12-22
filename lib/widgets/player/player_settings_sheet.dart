@@ -21,7 +21,7 @@ class _PlayerSettingsSheetState extends State<PlayerSettingsSheet> {
   late final _audio = widget.player == null
       ? <AudioTrack>[]
       : audioTracks(widget.player!.state.tracks);
-  late int _tabIndex = widget.onQualityChanged == null ? 1 : 0;
+  int _tabIndex = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -79,13 +79,12 @@ class _PlayerSettingsSheetState extends State<PlayerSettingsSheet> {
                                 label: 'Звук',
                                 isActive: _tabIndex == 3,
                                 onTap: () => setState(() => _tabIndex = 3)),
-                          if (widget.onQualityChanged != null)
-                            _TabButton(
-                              icon: Icons.high_quality_rounded,
-                              label: 'Качество',
-                              isActive: _tabIndex == 0,
-                              onTap: () => setState(() => _tabIndex = 0),
-                            ),
+                          _TabButton(
+                            icon: Icons.high_quality_rounded,
+                            label: 'Качество',
+                            isActive: _tabIndex == 0,
+                            onTap: () => setState(() => _tabIndex = 0),
+                          ),
                           _TabButton(
                             icon: Icons.speed_rounded,
                             label: 'Скорость',
@@ -140,7 +139,10 @@ class _PlayerSettingsSheetState extends State<PlayerSettingsSheet> {
             )
         ]);
       case 0:
-        return _QualityTab(pp: pp, onQualityChanged: widget.onQualityChanged);
+        return _QualityTab(
+            pp: pp,
+            player: widget.player,
+            onQualityChanged: widget.onQualityChanged);
       case 1:
         return _SpeedTab(pp: pp, onSpeedChanged: widget.onSpeedChanged);
       case 2:
@@ -198,7 +200,9 @@ class _QualityTab extends StatelessWidget {
   final PlayerProvider pp;
   final Future<void> Function(String? quality)? onQualityChanged;
 
+  final Player? player;
   const _QualityTab({
+    this.player,
     required this.pp,
     this.onQualityChanged,
   });
@@ -218,6 +222,38 @@ class _QualityTab extends StatelessWidget {
         return bHeight.compareTo(aHeight);
       });
 
+    final native = player;
+    final tracks = native == null
+        ? <String, VideoTrack>{}
+        : videoLevels(native.state.tracks);
+    if (manualQualities.isEmpty && tracks.isNotEmpty && native != null) {
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final key in <String?>[null, ...tracks.keys])
+          RadioListTile<String?>(
+              value: key,
+              groupValue: tracks.entries
+                  .where((e) => e.value.id == native.state.track.video.id)
+                  .firstOrNull
+                  ?.key,
+              title: Text(key ?? 'Автоматически'),
+              onChanged: (value) async {
+                try {
+                  await native.setVideoTrack(
+                      value == null ? VideoTrack.auto() : tracks[value]!);
+                  if (context.mounted) Navigator.pop(context);
+                } catch (_) {
+                  if (context.mounted)
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Не удалось изменить качество')));
+                }
+              }),
+      ]);
+    }
+    if (manualQualities.isEmpty || onQualityChanged == null) {
+      return const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Источник не передал варианты качества.'));
+    }
     final qualities = <String?>[
       if (pp.qualityAuto) null,
       ...manualQualities,

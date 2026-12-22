@@ -226,6 +226,17 @@ class _CustomVideoControlsState extends State<CustomVideoControls> {
     }
     final player = widget.player!;
     _levels = videoLevels(player.state.tracks);
+    void syncTrack(Track track) {
+      if (!mounted) return;
+      final selected = _levels.entries
+          .where((e) => e.value.id == track.video.id)
+          .firstOrNull
+          ?.key;
+      if (selected != _nativeQuality) setState(() => _nativeQuality = selected);
+    }
+
+    syncTrack(player.state.track);
+    _subs.add(player.stream.track.listen(syncTrack));
     _subs.add(player.stream.tracks.listen((tracks) {
       if (!mounted) return;
       setState(() {
@@ -387,7 +398,7 @@ class _CustomVideoControlsState extends State<CustomVideoControls> {
   }
 
   void _openQualityMenu() {
-    if (!_canChoose || widget.isChangingQuality) return;
+    if (widget.isChangingQuality) return;
     _hideTimer?.cancel();
     setState(() => _qualityOpen = true);
   }
@@ -682,8 +693,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls> {
     final step = widget.seekStep.inSeconds;
     final inline = width >= 632;
     final cues = width >= 420;
-    final quality =
-        _selected ?? (widget.allowAuto || _useTracks ? 'Авто' : 'HQ');
+    final quality = _selected ??
+        (_canChoose && (widget.allowAuto || _useTracks) ? 'Авто' : 'HQ');
     final progress = ValueListenableBuilder<int>(
       valueListenable: _timeline,
       builder: (_, __, ___) => _progress(compact),
@@ -721,30 +732,29 @@ class _CustomVideoControlsState extends State<CustomVideoControls> {
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: progress)),
         if (inline && widget.onSpeed != null) _speed(size),
-        if (_canChoose)
-          Tooltip(
-              message: 'Качество $quality',
-              child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: _openQualityMenu,
-                  child: SizedBox(
-                      width: size + 8,
-                      height: size,
-                      child: Center(
-                          child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 2),
-                        decoration: BoxDecoration(
-                            border: Border.all(color: Colors.white70),
-                            borderRadius: BorderRadius.circular(6)),
-                        child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(quality,
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700))),
-                      ))))),
+        Tooltip(
+            message: 'Качество $quality',
+            child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: _openQualityMenu,
+                child: SizedBox(
+                    width: size + 8,
+                    height: size,
+                    child: Center(
+                        child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 4, vertical: 2),
+                      decoration: BoxDecoration(
+                          border: Border.all(color: Colors.white70),
+                          borderRadius: BorderRadius.circular(6)),
+                      child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(quality == 'Авто' ? 'HQ' : quality,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700))),
+                    ))))),
         _button(
             'Субтитры',
             widget.subtitlesEnabled
@@ -874,7 +884,8 @@ class _CustomVideoControlsState extends State<CustomVideoControls> {
               child: _speedOpen
                   ? _speeds()
                   : QualityMenuPanel(
-                      qualities: _qualities,
+                      qualities: _canChoose ? _qualities : const [],
+                      onSourceTap: widget.onSourceTap,
                       allowAuto: widget.allowAuto || _useTracks,
                       selected: _selected,
                       maxHeight: (box.maxHeight - 16).clamp(60.0, 260.0),

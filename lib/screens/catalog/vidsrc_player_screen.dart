@@ -10,6 +10,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:media_kit_video/media_kit_video.dart';
 import '../../services/movie_stream_service.dart';
+import '../../services/stream_quality.dart';
+import '../../widgets/player/quality_menu.dart';
 import '../../services/picture_in_picture_service.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:provider/provider.dart';
@@ -69,6 +71,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   final _buffered = ValueNotifier<Duration>(Duration.zero);
   final _changingQuality = ValueNotifier<bool>(false);
   final Map<String, String> _qualityUrls = {};
+  StreamQuality? _hlsQuality;
   String? _masterStreamUrl;
   String? _activeStreamUrl;
   Map<String, String> _streamHeaders = const {};
@@ -102,6 +105,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   bool get _controlled => _hasNative || _mediaBridge.isAvailable;
 
   void _closeNative() {
+    _hlsQuality = null;
     final player = _native;
     _native = null;
     _surface = null;
@@ -214,6 +218,22 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         unawaited(_loadReplicas());
         _playerProvider.setAvailableQualities(_qualityUrls.keys.toList());
         _playerProvider.setSelectedQuality(null);
+        bool active() =>
+            current() &&
+            !_changingQuality.value &&
+            _activeStreamUrl == stream.url;
+        unawaited(
+            StreamQuality.discover(player, stream.url, stream.headers, active)
+                .then((result) {
+          if (!active() ||
+              result.variants.isEmpty ||
+              _playerProvider.selectedQuality != null) return;
+          _hlsQuality = result;
+          _qualityUrls
+            ..clear()
+            ..addAll(result.variants);
+          _playerProvider.setAvailableQualities(_qualityUrls.keys.toList());
+        }));
         // loadVideo resets provider state, but native playback has begun.
         _playerProvider.updatePosition(_eventPosition);
         _playerProvider.setPlaying(_isPlaying);
@@ -368,6 +388,15 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       }
       return;
     }
+    if (_hlsQuality?.handle != null) {
+      if (_hlsQuality!.select(quality)) {
+        _playerProvider.setSelectedQuality(quality);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Не удалось изменить качество')));
+      }
+      return;
+    }
     final targetUrl =
         quality == null ? _masterStreamUrl : _qualityUrls[quality];
     final previousUrl = _activeStreamUrl;
@@ -424,9 +453,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
         builder: (_) => PlayerSettingsSheet(
             onSpeedChanged: _setSpeed,
             player: _native,
-            onQualityChanged: _playerProvider.availableQualities.isEmpty
-                ? null
-                : _changeQuality));
+            onQualityChanged: _changeQuality));
   }
 
   final _timeline = ValueNotifier<MovieTimeline>(
@@ -1233,6 +1260,16 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                             ? Icons.smart_display_outlined
                             : Icons.touch_app_outlined),
                         onPressed: _toggleInterface),
+                  if (!_useOverlay || !widget.showReplicas)
+                    if (widget.showReplicas &&
+                        _controlled &&
+                        !_interactWithSource)
+                      IconButton(
+                          tooltip: 'Качество',
+                          onPressed: _settings,
+                          icon: const Icon(Icons.high_quality_rounded))
+                    else
+                      const SourceQualityButton(),
                   if (widget.movie.archiveId == null) _buildSourceSelector(),
                   if (!widget.showReplicas)
                     IconButton(
