@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="240dp" android:height="240dp"
+            android:viewportWidth="240" android:viewportHeight="240">
+            <!-- Original CineWords SVG at 128dp. -->
+            <group android:translateX="56" android:translateY="56"
+                android:scaleX="0.25" android:scaleY="0.25">
+                <path android:fillColor="#FFFFFF" android:pathData="M 58 108 H 154 Q 188 108 188 150 V 240 C 188 317 146 375 65 405 Q 44 412 44 391 V 357 Q 44 346 55 338 C 76 323 91 305 96 280 H 58 Q 24 280 24 246 V 150 Q 24 108 58 108 Z M 232 146 C 232 114 259 98 287 114 L 468 218 C 495 234 495 266 468 282 L 265 404 Q 244 414 244 391 V 357 Q 244 346 255 338 C 276 323 291 305 296 280 H 266 Q 232 280 232 246 Z"/>
+            </group>
+            <group android:name="ring" android:pivotX="120" android:pivotY="120">
+                <path android:pathData="M 120,44 A 76,76 0 1,1 44,120 A 76,76 0 0,1 120,44"
+                    android:strokeColor="#1AFFFFFF" android:strokeWidth="2"/>
+                <path android:pathData="M 120,44 A 76,76 0 0,1 196,120"
+                    android:strokeColor="#FFFFFF" android:strokeWidth="2"
+                    android:strokeLineCap="round"/>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="ring">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="rotation" android:duration="900"
+                android:interpolator="@android:interpolator/linear"
+                android:valueFrom="0" android:valueTo="360" android:valueType="floatType"/>
+        </aapt:attr>
+    </target>
+</animated-vector>

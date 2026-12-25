@@ -17,24 +17,55 @@ import 'providers/movie_player_preference.dart';
 import 'providers/theme_provider.dart';
 import 'providers/video_provider.dart';
 import 'providers/vocabulary_provider.dart';
+import 'screens/splash_screen.dart';
+import 'theme/app_theme.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks(
-        const ['Manrope'], await rootBundle.loadString('assets/fonts/OFL.txt'));
-  });
-  MediaKit.ensureInitialized();
-  await SupabaseConfig.initialize();
+  runApp(const _BootstrapApp());
+}
 
-  // Цвет и яркость системных иконок задаются уже активной ThemeData.
-  // Здесь включаем только edge-to-edge, не фиксируя light/dark режим.
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+class _BootstrapApp extends StatefulWidget {
+  const _BootstrapApp();
 
-  final moviePlayer = MoviePlayerPreference();
-  await moviePlayer.load();
-  runApp(
-    MultiProvider(
+  @override
+  State<_BootstrapApp> createState() => _BootstrapAppState();
+}
+
+class _BootstrapAppState extends State<_BootstrapApp> {
+  late Future<Widget> _initialization;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialization = _initialize();
+  }
+
+  Future<Widget> _initialize() async {
+    await WidgetsBinding.instance.endOfFrame;
+    // Start services in parallel. Some embedders don't report frame timings.
+    final minimumSplash = WidgetsBinding.instance.waitUntilFirstFrameRasterized
+        .timeout(const Duration(milliseconds: 350), onTimeout: () {})
+        .then((_) => Future<void>.delayed(const Duration(milliseconds: 1200)));
+
+    LicenseRegistry.addLicense(() async* {
+      yield LicenseEntryWithLineBreaks(
+        const ['Manrope'],
+        await rootBundle.loadString('assets/fonts/OFL.txt'),
+      );
+    });
+    MediaKit.ensureInitialized();
+    final systemUi = SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.edgeToEdge,
+    );
+    await SupabaseConfig.initialize();
+    await systemUi;
+
+    final moviePlayer = MoviePlayerPreference();
+    await moviePlayer.load();
+    await minimumSplash;
+
+    return MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: moviePlayer),
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
@@ -45,8 +76,76 @@ Future<void> main() async {
         ChangeNotifierProvider(create: (_) => VocabularyProvider()),
       ],
       child: const CineWordsApp(),
-    ),
-  );
+    );
+  }
+
+  void _retry() {
+    setState(() {
+      _initialization = _initialize();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Widget>(
+      future: _initialization,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return MaterialApp(
+            theme: AppTheme.monochromeTheme(),
+            home: Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Не удалось запустить приложение'),
+                      const SizedBox(height: 8),
+                      Text(
+                        snapshot.error.toString(),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _retry,
+                        child: const Text('Повторить'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 260),
+          switchOutCurve: Curves.easeInOut,
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.center,
+            fit: StackFit.expand,
+            children: [
+              if (current != null) current,
+              for (final splash in previous)
+                IgnorePointer(child: ExcludeSemantics(child: splash)),
+            ],
+          ),
+          transitionBuilder: (child, animation) => child is MaterialApp
+              ? FadeTransition(opacity: animation, child: child)
+              : child,
+          child: snapshot.data ??
+              MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: AppTheme.monochromeTheme(),
+                home: const SplashScreen(),
+              ),
+        );
+      },
+    );
+  }
 }
 
 Future<void> populateDatabase() async {

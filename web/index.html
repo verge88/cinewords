@@ -32,8 +32,39 @@
   <script src="assets/packages/flutter_inappwebview_web/assets/web/web_support.js" defer></script>
   <title>CineWords</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    body { margin: 0; background: #0a0a0a; }
+    #startup {
+      position: fixed; inset: 0; z-index: 2147483647;
+      display: grid; place-items: center; pointer-events: none;
+      background: #0a0a0a; transition: opacity 180ms ease-out;
+    }
+    #startup img, #startup::after { grid-area: 1 / 1; }
+    #startup img { width: min(128px, 66vmin); animation: breathe 2.2s ease-in-out infinite; }
+    #startup::after {
+      content: ""; width: min(158px, 82vmin); aspect-ratio: 1;
+      border: 2px solid #ffffff1a; border-top-color: white;
+      border-radius: 50%; animation: orbit 1.3s linear infinite;
+    }
+    @keyframes orbit { to { transform: rotate(360deg); } }
+    @keyframes breathe { 50% { transform: scale(1.025); } }
+    @media (prefers-reduced-motion: reduce) {
+      #startup, #startup img, #startup::after { animation: none; transition: none; }
+    }
+  </style>
 </head>
 <body>
+  <div id="startup" role="status" aria-label="Загрузка CineWords">
+    <img src="assets/assets/images/cinewords.svg" alt="" fetchpriority="high">
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', () => {
+      const splash = document.getElementById('startup');
+      if (!splash) return;
+      splash.style.opacity = '0';
+      setTimeout(() => splash.remove(), 200);
+    }, {once: true});
+  </script>
   <script src="stream_quality.js"></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>

@@ -29,6 +29,8 @@ jobs:
           node test/services/youtube_iframe_test.cjs
           node test/services/youtube_web_iframe_test.cjs
           node test/services/stream_quality_test.cjs
+      - name: Test startup animation
+        run: flutter test test/widget_test.dart
       - name: Test quality controls
         run: flutter test test/widgets/player_controls_test.dart test/services/stream_quality_test.dart
       - name: Test video search providers
@@ -40,10 +42,33 @@ jobs:
       - name: Verify build
         run: |
           test -s build/web/index.html
+          test -s build/web/assets/assets/images/cinewords.svg
           test -s build/web/main.dart.js
           test -s build/web/youtube_player.html
           test -s build/web/stream_quality.js
           grep -F '<base href="/cinewords/">' build/web/index.html
+      - name: Verify the loader before Flutter and its first-frame handoff
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          html = Path('build/web/index.html').read_text().split('<script src="flutter_bootstrap.js"')[0]
+          html = html.replace('<base href="/cinewords/">', '<base href="./">')
+          Path('build/web/startup-check.html').write_text(html + '''
+          <script>
+            const splash = document.getElementById('startup');
+            const rotating = getComputedStyle(splash, '::after').animationName === 'orbit';
+            window.addEventListener('load', () => {
+              const loaded = splash.querySelector('img').naturalWidth > 0;
+              window.dispatchEvent(new Event('flutter-first-frame'));
+              setTimeout(() => {
+                if (rotating && loaded && !splash.isConnected) document.body.textContent = 'STARTUP_OK';
+              }, 300);
+            });
+          </script></body></html>''')
+          PY
+          google-chrome --headless --disable-gpu --virtual-time-budget=1500 --dump-dom "file://$PWD/build/web/startup-check.html" > "$RUNNER_TEMP/startup.html"
+          grep -F '<body>STARTUP_OK</body>' "$RUNNER_TEMP/startup.html"
+          rm build/web/startup-check.html
       - name: Check HLS quality switching in Chrome
         run: |
           mkdir -p "$RUNNER_TEMP/hls-test"
