@@ -34,6 +34,7 @@ class _BootstrapApp extends StatefulWidget {
 
 class _BootstrapAppState extends State<_BootstrapApp> {
   late Future<Widget> _initialization;
+  final _themeProvider = ThemeProvider();
 
   @override
   void initState() {
@@ -68,7 +69,7 @@ class _BootstrapAppState extends State<_BootstrapApp> {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: moviePlayer),
-        ChangeNotifierProvider(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider.value(value: _themeProvider),
         ChangeNotifierProvider(create: (_) => LocaleProvider()),
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => VideoProvider()),
@@ -77,6 +78,12 @@ class _BootstrapAppState extends State<_BootstrapApp> {
       ],
       child: const CineWordsApp(),
     );
+  }
+
+  @override
+  void dispose() {
+    _themeProvider.dispose();
+    super.dispose();
   }
 
   void _retry() {
@@ -133,14 +140,23 @@ class _BootstrapAppState extends State<_BootstrapApp> {
                 IgnorePointer(child: ExcludeSemantics(child: splash)),
             ],
           ),
-          transitionBuilder: (child, animation) => child is MaterialApp
+          transitionBuilder: (child, animation) => child is ListenableBuilder
               ? FadeTransition(opacity: animation, child: child)
               : child,
           child: snapshot.data ??
-              MaterialApp(
-                debugShowCheckedModeBanner: false,
-                theme: AppTheme.monochromeTheme(),
-                home: const SplashScreen(),
+              ListenableBuilder(
+                listenable: _themeProvider,
+                builder: (_, __) => MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: _themeProvider.isMonochrome
+                      ? AppTheme.monochromeTheme()
+                      : AppTheme.lightTheme(),
+                  darkTheme: _themeProvider.isMonochrome
+                      ? AppTheme.monochromeTheme()
+                      : AppTheme.darkTheme(),
+                  themeMode: _themeProvider.flutterThemeMode,
+                  home: const SplashScreen(),
+                ),
               ),
         );
       },

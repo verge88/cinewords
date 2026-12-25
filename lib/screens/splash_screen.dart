@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import '../widgets/cinewords_mark.dart';
 
@@ -14,7 +12,7 @@ class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final _cycle = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2200),
+    duration: const Duration(milliseconds: 1100),
   );
 
   @override
@@ -22,9 +20,9 @@ class _SplashScreenState extends State<SplashScreen>
     super.didChangeDependencies();
     if (MediaQuery.disableAnimationsOf(context)) {
       _cycle.stop();
-      _cycle.value = 0;
+      _cycle.value = 0.5;
     } else if (!_cycle.isAnimating) {
-      _cycle.repeat();
+      _cycle.repeat(reverse: true);
     }
   }
 
@@ -36,55 +34,56 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final ink =
+        theme.brightness == Brightness.dark ? Colors.white : Colors.black;
 
     return Scaffold(
-      backgroundColor: colors.surface,
+      backgroundColor: theme.colorScheme.surface,
       body: SafeArea(
         child: Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: SizedBox.square(
-              dimension: 184,
-              child: AnimatedBuilder(
-                animation: _cycle,
-                child: const RepaintBoundary(child: CineWordsMark(size: 128)),
-                builder: (_, mark) {
-                  final phase = _cycle.value * math.pi * 2;
-                  final pulse = (1 - math.cos(phase)) / 2;
-                  final arc = 0.16 + 0.34 * pulse;
-                  return Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Transform.scale(
-                        key: const ValueKey('splash-logo-pulse'),
-                        scale: 1 + 0.025 * pulse,
-                        child: mark,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CineWordsMark(size: 128),
+                const SizedBox(height: 16),
+                Semantics(
+                  label: 'Загрузка',
+                  child: RepaintBoundary(
+                    child: Container(
+                      key: const ValueKey('splash-loading-track'),
+                      width: 100,
+                      height: 3,
+                      decoration: BoxDecoration(
+                        color: ink.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(99),
                       ),
-                      SizedBox.square(
-                        dimension: 160,
-                        child: Semantics(
-                          label: 'Загрузка',
-                          child: ExcludeSemantics(
-                            child: Transform.rotate(
-                              // Keep the arc midpoint moving at a constant speed.
-                              angle: phase - math.pi * arc,
-                              child: CircularProgressIndicator(
-                                value: arc,
-                                strokeWidth: 2,
-                                strokeCap: StrokeCap.round,
-                                color: colors.primary,
-                                backgroundColor:
-                                    colors.primary.withValues(alpha: 0.10),
-                              ),
-                            ),
+                      child: AnimatedBuilder(
+                        animation: _cycle,
+                        child: Container(
+                          key: const ValueKey('splash-loading-segment'),
+                          width: 32,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: ink,
+                            borderRadius: BorderRadius.circular(99),
                           ),
                         ),
+                        builder: (_, segment) => Align(
+                          key: const ValueKey('splash-loading-position'),
+                          alignment: Alignment(
+                            2 * Curves.easeInOut.transform(_cycle.value) - 1,
+                            0,
+                          ),
+                          child: segment,
+                        ),
                       ),
-                    ],
-                  );
-                },
-              ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

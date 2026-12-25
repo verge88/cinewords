@@ -4,33 +4,38 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('Startup displays the mark and loading indicator',
-      (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: SplashScreen()));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(CineWordsMark), findsOneWidget);
-    expect(tester.widget<CineWordsMark>(find.byType(CineWordsMark)).size, 128);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    double? arc() => tester
-        .widget<CircularProgressIndicator>(
-            find.byType(CircularProgressIndicator))
-        .value;
-    final before = arc();
+  const track = ValueKey('splash-loading-track');
+  const segment = ValueKey('splash-loading-segment');
+  const position = ValueKey('splash-loading-position');
+  for (final brightness in Brightness.values) {
+    testWidgets('Startup line animates under the logo in $brightness',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(brightness: brightness),
+        home: const SplashScreen(),
+      ));
+      final logo = find.byType(CineWordsMark);
+      expect(tester.widget<CineWordsMark>(logo).size, 128);
+      expect(tester.getRect(find.byKey(track)).top,
+          greaterThan(tester.getRect(logo).bottom));
+      expect(tester.getSize(find.byKey(track)), const Size(100, 3));
+      final line = tester.widget<Container>(find.byKey(segment));
+      final decoration = line.decoration! as BoxDecoration;
+      expect(decoration.color,
+          brightness == Brightness.dark ? Colors.white : Colors.black);
+      expect(decoration.borderRadius, BorderRadius.circular(99));
+      final initial = tester.getCenter(find.byKey(segment)).dx;
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(tester.getCenter(find.byKey(segment)).dx, greaterThan(initial));
+      await tester.pump(const Duration(milliseconds: 550));
+      final right = tester.getCenter(find.byKey(segment)).dx;
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(tester.getCenter(find.byKey(segment)).dx, lessThan(right));
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
-    final logoPulse = find.byKey(const ValueKey('splash-logo-pulse'));
-    final scaleBefore =
-        tester.widget<Transform>(logoPulse).transform.getMaxScaleOnAxis();
-    await tester.pump(const Duration(milliseconds: 300));
-    final scaleAfter =
-        tester.widget<Transform>(logoPulse).transform.getMaxScaleOnAxis();
-    expect(scaleAfter, isNot(scaleBefore));
-    expect(arc(), isNot(before));
-    await tester.pump(const Duration(milliseconds: 900));
-    expect(arc(), closeTo(0.16, 0.001));
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('Reduced motion keeps the original mark static', (tester) async {
+  testWidgets('Reduced motion keeps the loading line centered', (tester) async {
     await tester.pumpWidget(const MaterialApp(
       home: MediaQuery(
         data: MediaQueryData(disableAnimations: true),
@@ -38,9 +43,8 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.byType(CineWordsMark), findsOneWidget);
-    final logo = find.byKey(const ValueKey('splash-logo-pulse'));
-    expect(tester.widget<Transform>(logo).transform.getMaxScaleOnAxis(), 1);
+    expect(
+        tester.widget<Align>(find.byKey(position)).alignment, Alignment.center);
     expect(tester.binding.transientCallbackCount, 0);
   });
 }

@@ -56,12 +56,18 @@ jobs:
           Path('build/web/startup-check.html').write_text(html + '''
           <script>
             const splash = document.getElementById('startup');
-            const rotating = getComputedStyle(splash, '::after').animationName === 'orbit';
+            const track = splash.querySelector('.loading-track');
+            const line = getComputedStyle(track, '::after');
+            const moving = line.animationName === 'loading-slide' && track.offsetWidth === 100 && track.offsetHeight === 3;
+            const below = track.getBoundingClientRect().top > splash.querySelector('img').getBoundingClientRect().bottom;
+            const dark = line.backgroundColor === 'rgb(255, 255, 255)';
+            document.documentElement.setAttribute('data-startup-light', '');
+            const light = getComputedStyle(track, '::after').backgroundColor === 'rgb(0, 0, 0)';
             window.addEventListener('load', () => {
               const loaded = splash.querySelector('img').naturalWidth > 0;
               window.dispatchEvent(new Event('flutter-first-frame'));
               setTimeout(() => {
-                if (rotating && loaded && !splash.isConnected) document.body.textContent = 'STARTUP_OK';
+                if (moving && below && dark && light && loaded && !splash.isConnected) document.body.textContent = 'STARTUP_OK';
               }, 300);
             });
           </script></body></html>''')
