@@ -34,7 +34,7 @@ jobs:
       - name: Test quality controls
         run: flutter test test/widgets/player_controls_test.dart test/services/stream_quality_test.dart
       - name: Test video search providers
-        run: flutter test test/services/web_video_search_service_test.dart test/services/source_captions_test.dart test/services/movie_captions_test.dart
+        run: flutter test test/services/web_video_search_service_test.dart test/services/source_captions_test.dart test/services/movie_captions_test.dart test/widgets/following_replica_list_test.dart test/widgets/current_replica_panel_test.dart test/widgets/movie_player_choice_test.dart
       - name: Build Flutter Web
         env:
           SEARXNG_BASE_URL: ${{ vars.SEARXNG_BASE_URL }}

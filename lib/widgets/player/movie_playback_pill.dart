@@ -17,6 +17,7 @@ class MoviePlaybackPill extends StatefulWidget {
     this.onNext,
     this.onSeek,
     this.onSpeed,
+    this.onSettings,
     this.muted = false,
     this.onMute,
     this.onCaptions,
@@ -31,6 +32,7 @@ class MoviePlaybackPill extends StatefulWidget {
   final bool muted;
   final VoidCallback? onMute;
   final bool isFullscreen;
+  final VoidCallback? onSettings;
   final VoidCallback? onPlayPause, onSeekBack, onSeekForward, onLineStart;
   final VoidCallback? onPrevious, onNext, onCaptions;
   final VoidCallback onFullscreen;
@@ -80,7 +82,9 @@ class _MoviePlaybackPillState extends State<MoviePlaybackPill> {
         fontFeatures: const [FontFeature.tabularFigures()]);
     Widget button(String label, IconData icon, VoidCallback? action) =>
         IconButton(tooltip: label, icon: Icon(icon), onPressed: action);
-    return PlayerGlass(
+    return RepaintBoundary(
+        child: PlayerGlass(
+      blur: false,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -158,6 +162,9 @@ class _MoviePlaybackPillState extends State<MoviePlaybackPill> {
                       child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
+                            if (widget.onSettings != null)
+                              button('Настройки плеера', Icons.tune_rounded,
+                                  widget.onSettings),
                             if (time != null)
                               PopupMenuButton<double>(
                                 tooltip: 'Скорость воспроизведения',
@@ -286,6 +293,6 @@ class _MoviePlaybackPillState extends State<MoviePlaybackPill> {
           }),
         ]),
       ),
-    );
+    ));
   }
 }

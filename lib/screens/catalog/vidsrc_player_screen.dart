@@ -33,6 +33,7 @@ import '../../services/tts_service.dart';
 import '../../widgets/dual_subtitles_widget.dart' show TappableSubtitleText;
 import '../../widgets/word_tap_overlay.dart';
 import '../../widgets/player/following_replica_list.dart';
+import '../../widgets/player/current_replica_panel.dart';
 import '../../widgets/player/movie_playback_pill.dart';
 import '../player/player_screen.dart' show PlayerVideoSurface;
 import '../../widgets/player/custom_video_controls.dart';
@@ -294,7 +295,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     return true;
   }
 
-  Widget _videoArea(Uri uri) {
+  Widget _videoArea(Uri uri, {required bool captionsOnVideo}) {
     if (!widget.showReplicas) return _buildWebView(uri);
     if (_resolving) return const Center(child: CircularProgressIndicator());
     final native = _native;
@@ -305,8 +306,10 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       videoChild: native == null ? _buildWebView(uri) : null,
       videoAspectRatio: _videoAspectRatio,
       controlsEnabled: _useOverlay && _error == null,
-      captionsEnabled:
-          !_interactWithSource && _error == null && _hasPlaybackPosition,
+      captionsEnabled: captionsOnVideo &&
+          !_interactWithSource &&
+          _error == null &&
+          _hasPlaybackPosition,
       isChangingQuality: _changingQuality,
       onQualityChanged: _changeQuality,
       title: _video.title,
@@ -1305,13 +1308,21 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             final split = !full && width >= 540 && width > height;
             final panel = custom && !full && !_interactWithSource;
             final videoWidth = split ? width * .6 : width;
-            final room = height - (panel ? 92.0 : 0.0);
+            // The video, current cue, transcript and lower controls have
+            // separate paint/layout areas. Leave enough room for the list.
+            final controlsHeight = panel ? 92.0 : 0.0;
+            final cueHeight = custom && !full
+                ? (height * .24).clamp(52.0, 100.0).toDouble()
+                : 0.0;
+            final room = height - controlsHeight - cueHeight;
             final videoHeight = full
                 ? height
                 : split
                     ? room
                     : (width / (_videoAspectRatio ?? (16 / 9)))
-                        .clamp(104.0, room);
+                        .clamp(min(104.0, room * .76),
+                            room - min(72.0, room * .24))
+                        .toDouble();
             return Stack(children: [
               // Preserve this subtree when rotating or entering fullscreen.
               Positioned(
@@ -1319,7 +1330,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                   top: 0,
                   width: videoWidth,
                   height: videoHeight,
-                  child: _videoArea(uri)),
+                  child: _videoArea(uri, captionsOnVideo: full)),
               if (custom &&
                   !_hasNative &&
                   !_resolving &&
@@ -1373,10 +1384,22 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                             icon: const Icon(Icons.smart_display_outlined)))),
               if (custom && !full)
                 Positioned(
+                  left: 0,
+                  top: videoHeight,
+                  width: videoWidth,
+                  height: cueHeight,
+                  child: CurrentReplicaPanel(
+                    dark: true,
+                    hasPlaybackPosition: _hasPlaybackPosition,
+                    onWordTap: _onWordTap,
+                  ),
+                ),
+              if (custom && !full)
+                Positioned(
                   left: split ? videoWidth : 0,
                   right: 0,
-                  top: split ? 0 : videoHeight,
-                  bottom: 0,
+                  top: split ? 0 : videoHeight + cueHeight,
+                  bottom: split ? 0 : controlsHeight,
                   child: RefreshIndicator(
                       onRefresh: _reloadPlayer, child: _buildReplicas()),
                 ),
@@ -1793,6 +1816,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
           onLineStart: jump(0),
           onPrevious: jump(-1),
           onNext: jump(1),
+          onSettings: enabled ? _settings : null,
           captions: _captionLabels[_captions]!,
           onCaptions: _selectCaptions,
           onFullscreen: _toggleFullscreen,
@@ -1804,8 +1828,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   Widget _buildReplicas() {
     return Selector<PlayerProvider, Object>(
       selector: (_, p) => (
-        p.currentEnglishIndex,
-        p.currentRussianIndex,
+        p.englishSubs.isEmpty ? p.currentRussianIndex : p.currentEnglishIndex,
         p.englishSubs,
         p.russianSubs,
         p.isLoadingSubs,
@@ -1900,7 +1923,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                 flex: 5,
                 child: FollowingReplicaList(
                   key: ValueKey(_generation),
-                  padding: const EdgeInsets.only(top: 8, bottom: 124),
+                  padding: const EdgeInsets.only(top: 8, bottom: 12),
                   activeIndex: currentIndex,
                   contentKey: (
                     lines,

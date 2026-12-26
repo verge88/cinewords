@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:provider/provider.dart';
 import '../../widgets/player/following_replica_list.dart';
+import '../../widgets/player/current_replica_panel.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/subtitle_line.dart';
@@ -973,7 +974,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 SizedBox(
                     width: double.infinity,
                     height: videoHeight,
-                    child: _buildPlayer(pp)),
+                    child: _buildPlayer(pp, captionsOnVideo: compact)),
                 if (!compact) ...[
                   if (pp.isAutoTranslating) _autoTranslateBanner(cs),
                   if (_embedded &&
@@ -983,35 +984,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         padding: const EdgeInsets.all(12),
                         child: Text(pp.subtitleError!,
                             style: Theme.of(context).textTheme.bodySmall))
-                  else if (pp.onVideoSubtitlesEnabled)
-                    Consumer<PlayerProvider>(builder: (_, state, __) {
-                      final panel = _SubtitlePanel(
-                        englishLine: state.currentEnglishLine,
-                        russianLine: state.currentRussianLine,
-                        showEnglish: pp.showEnglishSubtitles,
-                        showTranslation: pp.showTranslation,
-                        onWordTap: _onWordTap,
-                      );
-                      if (!_showSubList) return panel;
-                      // Keep the transcript viewport stable between cues.
-                      return SizedBox(
-                        height: ((box.maxHeight - videoHeight) * .32)
-                            .clamp(64.0, pp.showTranslation ? 132.0 : 90.0),
-                        child: SingleChildScrollView(
-                          key: ValueKey((
-                            state.currentEnglishLine,
-                            state.currentRussianLine
-                          )),
-                          primary: false,
-                          child: panel,
-                        ),
-                      );
-                    }),
+                  else
+                    SizedBox(
+                      height: ((box.maxHeight - videoHeight) * .32)
+                          .clamp(64.0, 108.0),
+                      child: CurrentReplicaPanel(onWordTap: _onWordTap),
+                    ),
                   Expanded(
                       child: _showSubList
                           ? Selector<PlayerProvider, Object>(
                               selector: (_, p) => (
-                                    p.currentEnglishIndex,
+                                    p.englishSubs.isEmpty
+                                        ? p.currentRussianIndex
+                                        : p.currentEnglishIndex,
                                     p.englishSubs,
                                     p.russianSubs,
                                     p.isLoadingSubs,
@@ -1035,6 +1020,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               video: widget.video,
                               isPlaying: status.$1,
                               hasActiveLine: status.$2,
+                              onSettings: _showSettingsSheet,
                               onPlayPause: _playOrPause,
                               onSeekBack: () => _seekRelative(-5),
                               onSeekForward: () => _seekRelative(5),
@@ -1078,7 +1064,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ).animate().fadeIn().slideY();
   }
 
-  Widget _buildPlayer(PlayerProvider pp) {
+  Widget _buildPlayer(PlayerProvider pp, {required bool captionsOnVideo}) {
     if (_loading) {
       final msg = _isExtracting
           ? 'Ищем поток через Rivestream Scraper…'
@@ -1177,6 +1163,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       videoAspectRatio: _videoAspectRatio,
       title: widget.video.title,
       isFullscreen: false,
+      captionsEnabled: captionsOnVideo,
       isChangingQuality: _changingQuality,
       onQualityChanged: _changeQuality,
       onSettingsTap: _showSettingsSheet,
@@ -1190,10 +1177,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _subList(PlayerProvider pp) {
     final cs = Theme.of(context).colorScheme;
-    if (pp.isLoadingSubs) {
+    if (pp.isLoadingSubs && pp.russianSubs.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (pp.englishSubs.isEmpty) {
+    final russianOnly = pp.englishSubs.isEmpty;
+    final lines = russianOnly ? pp.russianSubs : pp.englishSubs;
+    if (lines.isEmpty) {
       return Center(
         child: Text(
           pp.subtitleError ?? 'Субтитры недоступны',
@@ -1202,16 +1191,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
 
-    final activeIndex = pp.currentEnglishIndex;
+    final activeIndex =
+        russianOnly ? pp.currentRussianIndex : pp.currentEnglishIndex;
     return FollowingReplicaList(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, _kPillReserve),
       activeIndex: activeIndex,
       contentKey: (pp.englishSubs, pp.russianSubs, pp.showTranslation),
-      itemCount: pp.englishSubs.length,
+      itemCount: lines.length,
       itemBuilder: (ctx, i) {
-        final line = pp.englishSubs[i];
+        final line = lines[i];
         final isActive = i == activeIndex;
-        final translation = pp.showTranslation ? pp.translationFor(line) : null;
+        final translation =
+            !russianOnly && pp.showTranslation ? pp.translationFor(line) : null;
 
         return Container(
           margin: const EdgeInsets.only(bottom: 4),
@@ -1539,19 +1530,21 @@ class PlayerVideoSurface extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               // 1. Картинка. Масштаб меняется жестом пинча.
-              ClipRect(
-                child: Transform.scale(
-                  scale: pp.videoScale,
-                  child: videoChild ??
-                      Video(
-                        controller: videoController!,
-                        controls: NoVideoControls,
-                        fit: playerVideoFit(pp.videoFit, videoAspectRatio),
-                        fill: Colors.black,
-                        // Свои субтитры рисуем сами — встроенный слой отключаем.
-                        subtitleViewConfiguration:
-                            const SubtitleViewConfiguration(visible: false),
-                      ),
+              RepaintBoundary(
+                child: ClipRect(
+                  child: Transform.scale(
+                    scale: pp.videoScale,
+                    child: videoChild ??
+                        Video(
+                          controller: videoController!,
+                          controls: NoVideoControls,
+                          fit: playerVideoFit(pp.videoFit, videoAspectRatio),
+                          fill: Colors.black,
+                          // Свои субтитры рисуем сами — встроенный слой отключаем.
+                          subtitleViewConfiguration:
+                              const SubtitleViewConfiguration(visible: false),
+                        ),
+                  ),
                 ),
               ),
 
@@ -1621,90 +1614,6 @@ class PlayerVideoSurface extends StatelessWidget {
 
 // ─────────────────────────── панель реплик (full width) ───────────────────────
 
-/// Панель текущей реплики. Занимает всю ширину плеера, без внутренних кнопок —
-/// перемотка к началу реплики и сохранение фразы вынесены в нижнюю таблетку.
-class _SubtitlePanel extends StatelessWidget {
-  final SubtitleLine? englishLine;
-  final SubtitleLine? russianLine;
-  final bool showTranslation;
-  final bool showEnglish;
-  final void Function(String word, SubtitleLine line) onWordTap;
-
-  const _SubtitlePanel({
-    required this.englishLine,
-    required this.russianLine,
-    required this.showTranslation,
-    required this.showEnglish,
-    required this.onWordTap,
-  });
-
-  String? get _translation {
-    if (russianLine != null) return russianLine!.text;
-    return englishLine?.translation;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final translation = _translation;
-
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 64),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        border: Border(
-          top: BorderSide(color: cs.outlineVariant.withOpacity(0.35)),
-          bottom: BorderSide(color: cs.outlineVariant.withOpacity(0.35)),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (showEnglish && englishLine != null)
-            TappableSubtitleText(
-              line: englishLine!,
-              style: tt.bodyLarge!.copyWith(
-                fontWeight: FontWeight.w600,
-                height: 1.35,
-                color: cs.onSurface,
-              ),
-              onWordTap: onWordTap,
-              accentColor: cs.primary,
-            )
-          else if (showEnglish || translation == null)
-            Text(
-              '♪  …',
-              style: tt.bodyLarge?.copyWith(
-                color: cs.onSurfaceVariant.withOpacity(0.4),
-                fontStyle: FontStyle.italic,
-              ),
-            ),
-          if (showTranslation && translation != null) ...[
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: cs.secondaryContainer.withOpacity(0.3),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                translation,
-                style: tt.bodyMedium
-                    ?.copyWith(color: cs.onSecondaryContainer, height: 1.3),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 // ─────────────────────── субтитры поверх видео ──────────────────────
 
 /// Пока интерфейс плеера на экране, строка поднимается на
@@ -1726,8 +1635,18 @@ class _SubtitleOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<PlayerProvider>(
-      builder: (context, pp, _) {
+    return Selector<PlayerProvider, Object>(
+      selector: (_, p) => (
+        p.currentEnglishLine,
+        p.currentRussianLine,
+        p.onVideoSubtitlesEnabled,
+        p.subtitleDisplayMode,
+        p.subtitleScale,
+        p.subtitleBottomPadding,
+        p.controlsVisible
+      ),
+      builder: (context, _, __) {
+        final pp = context.read<PlayerProvider>();
         if (!pp.onVideoSubtitlesEnabled) return const SizedBox.shrink();
 
         final en = pp.currentEnglishLine;
@@ -1853,6 +1772,7 @@ class _FloatingControls extends StatelessWidget {
   final VideoItem video;
   final bool isPlaying;
   final bool hasActiveLine;
+  final VoidCallback onSettings;
   final VoidCallback onPlayPause;
   final VoidCallback onSeekBack;
   final VoidCallback onSeekForward;
@@ -1863,6 +1783,7 @@ class _FloatingControls extends StatelessWidget {
     required this.video,
     required this.isPlaying,
     required this.hasActiveLine,
+    required this.onSettings,
     required this.onPlayPause,
     required this.onSeekBack,
     required this.onSeekForward,
@@ -1877,6 +1798,7 @@ class _FloatingControls extends StatelessWidget {
     return Center(
       child: PlayerGlass(
         radius: 32,
+        blur: false,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           // Если экран узкий — таблетка скроллится по горизонтали
@@ -1886,6 +1808,11 @@ class _FloatingControls extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _PillButton(
+                  icon: Icons.tune_rounded,
+                  tooltip: 'Настройки плеера',
+                  onPressed: onSettings,
+                ),
                 _PillButton(
                   icon: Icons.replay_rounded,
                   tooltip: 'К началу реплики',

@@ -1,6 +1,7 @@
 import 'package:cinewords/widgets/player/following_replica_list.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 void main() {
   testWidgets('short cues update only affected rows, rapid seeks never queue',
@@ -22,10 +23,13 @@ void main() {
                 ))));
     await tester.pumpWidget(show(0));
     await tester.pumpAndSettle();
+    final viewport = tester.widget(find.byType(ScrollablePositionedList));
     builds.clear();
     await tester.pumpWidget(show(1));
     await tester.pumpAndSettle();
     expect(builds.toSet(), {0, 1});
+    expect(
+        tester.widget(find.byType(ScrollablePositionedList)), same(viewport));
     expect(find.text('Line 1 true').hitTestable(), findsOneWidget);
     builds.clear();
     await tester.pumpWidget(show(1, track: 2));

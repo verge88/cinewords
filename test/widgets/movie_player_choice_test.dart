@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:cinewords/models/series_episode.dart';
 import 'package:cinewords/providers/player_provider.dart';
 import 'package:cinewords/widgets/player/movie_playback_pill.dart';
+import 'package:cinewords/widgets/player/current_replica_panel.dart';
 import 'package:cinewords/screens/player/player_screen.dart';
 import 'package:cinewords/widgets/player/custom_video_controls.dart';
 import 'package:cinewords/widgets/player/player_settings_sheet.dart';
@@ -319,7 +320,12 @@ void main() {
       expect(player.loads, source ? 0 : 1);
       expect(find.byType(MoviePlaybackPill),
           source ? findsNothing : findsOneWidget);
+      expect(find.byType(CurrentReplicaPanel),
+          source ? findsNothing : findsOneWidget);
       if (!source) {
+        final cue = find.byType(CurrentReplicaPanel);
+        expect(tester.getTopLeft(cue).dy,
+            tester.getBottomLeft(find.byType(PlayerVideoSurface)).dy);
         final pill = find.byType(MoviePlaybackPill);
         expect(tester.getBottomLeft(pill).dy, 632);
         expect(find.descendant(of: pill, matching: find.byType(Slider)),
@@ -329,9 +335,13 @@ void main() {
       tester.view.physicalSize = const Size(640, 320);
       await tester.pump();
       if (!source) {
+        final cue = find.byType(CurrentReplicaPanel);
+        expect(tester.getTopLeft(cue).dy,
+            tester.getBottomLeft(find.byType(PlayerVideoSurface)).dy);
         await tester.tap(find.byIcon(Icons.fullscreen_rounded));
         await tester.pump();
         expect(find.byIcon(Icons.fullscreen_exit_rounded), findsOneWidget);
+        expect(find.byType(CurrentReplicaPanel), findsNothing);
         await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
         await tester.pump();
       }
