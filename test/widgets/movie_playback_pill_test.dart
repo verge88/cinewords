@@ -26,7 +26,12 @@ void main() {
         .descendant(
             of: find.byType(MoviePlaybackPill), matching: find.byType(Material))
         .first);
-    expect(material.shape, isA<StadiumBorder>());
+    expect(material.shape, isA<RoundedRectangleBorder>());
+    expect(
+        find.descendant(
+            of: find.byType(MoviePlaybackPill),
+            matching: find.byType(BackdropFilter)),
+        findsNothing);
     await tester.tap(find.byIcon(Icons.play_arrow_rounded));
     await tester.tap(find.byIcon(Icons.replay_5_rounded));
     expect(play, 1);
@@ -69,7 +74,9 @@ void main() {
     expect(seeks.single.inSeconds, greaterThan(60));
     await tester.tap(find.text('1×'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('0.75×'));
+    await tester.tap(find.ancestor(
+        of: find.text('0.75×'),
+        matching: find.byWidgetPredicate((w) => w is PopupMenuItem<double>)));
     await tester.pumpAndSettle();
     expect(rate, 0.75);
     await tester.tap(find.byIcon(Icons.closed_caption_outlined));

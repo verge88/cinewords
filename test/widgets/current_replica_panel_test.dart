@@ -32,6 +32,7 @@ void main() {
         youtubeId: '',
         subtitleUrl: 'https://example.test/en',
         subtitleUrlRu: 'https://example.test/ru'));
+    String? tapped;
     await tester.pumpWidget(ChangeNotifierProvider.value(
         value: p,
         child: MaterialApp(
@@ -39,7 +40,9 @@ void main() {
                 body: Column(children: [
           const SizedBox(height: 180),
           SizedBox(
-              height: 96, child: CurrentReplicaPanel(onWordTap: (_, __) {})),
+              height: 96,
+              child:
+                  CurrentReplicaPanel(onWordTap: (word, _) => tapped = word)),
           const Expanded(child: SizedBox.expand(key: ValueKey('transcript'))),
         ])))));
     final cue = find.byType(CurrentReplicaPanel);
@@ -50,6 +53,14 @@ void main() {
     await tester.pump();
     expect(find.byType(TappableSubtitleText), findsOneWidget);
     expect(find.text('Привет!'), findsOneWidget);
+    final text = find
+        .descendant(
+            of: find.byType(TappableSubtitleText),
+            matching: find.byType(RichText))
+        .first;
+    await tester.tapAt(tester.getTopLeft(text) + const Offset(12, 10));
+    await tester.pump();
+    expect(tapped, 'Hello');
     p.setSubtitleDisplayMode(SubtitleDisplayMode.russian);
     await tester.pump();
     expect(find.byType(TappableSubtitleText), findsNothing);
