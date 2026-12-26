@@ -1448,6 +1448,7 @@ class PlayerVideoSurface extends StatelessWidget {
     this.videoChild,
     this.videoAspectRatio,
     this.controlsEnabled = true,
+    this.captionsEnabled,
     this.muted = false,
     this.onMute,
     this.onSpeed,
@@ -1476,6 +1477,7 @@ class PlayerVideoSurface extends StatelessWidget {
   final Widget? videoChild;
   final double? videoAspectRatio;
   final bool controlsEnabled, muted;
+  final bool? captionsEnabled;
   final VoidCallback? onMute, onSourceTap;
   final ValueChanged<double>? onSpeed;
   static final _unchanged = ValueNotifier(false);
@@ -1555,7 +1557,7 @@ class PlayerVideoSurface extends StatelessWidget {
 
               // 2. Субтитры: поднимаются вместе с интерфейсом и плавно
               //    опускаются, когда он скрывается.
-              if (controlsEnabled)
+              if (captionsEnabled ?? controlsEnabled)
                 _SubtitleOverlay(
                   onWordTap: onWordTap,
                   availableHeight: availableHeight,
@@ -1751,10 +1753,9 @@ class _SubtitleOverlay extends StatelessWidget {
         final minimum = (lift + inset).clamp(0.0, limit);
         final bottom = minimum + (limit - minimum) * fraction;
 
-        final translation =
-            en != null && pp.currentVideo?.sourceType == 'vidapi'
-                ? pp.translationFor(en)
-                : ru?.text ?? en?.translation;
+        // A separate Russian track has its own timings, even if its cues
+        // only partially intersect the current English line.
+        final translation = ru?.text ?? en?.translation;
 
         return AnimatedPositioned(
           duration: const Duration(milliseconds: 240),
@@ -1794,7 +1795,9 @@ class _SubtitleOverlay extends StatelessWidget {
                                 ),
                               ),
                             ),
-                          if (pp.showTranslation && translation != null)
+                          if (pp.showTranslation &&
+                              translation != null &&
+                              translation.isNotEmpty)
                             _OverlayTextWrapper(
                               isRussian: true,
                               child: Padding(

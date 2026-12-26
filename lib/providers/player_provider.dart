@@ -1,3 +1,4 @@
+import '../services/movie_captions.dart';
 import '../services/source_captions.dart';
 import 'package:http/http.dart' as http;
 import 'dart:math' show min, max;
@@ -128,6 +129,9 @@ class PlayerProvider extends ChangeNotifier {
     return index < 0 ? null : index;
   }
 
+  int? get currentRussianIndex =>
+      _currentRussianLine == null || _lastRuIndex < 0 ? null : _lastRuIndex;
+
   SubtitleLine? _currentEnglishLine;
   SubtitleLine? _currentRussianLine;
   Duration _position = Duration.zero;
@@ -195,12 +199,12 @@ class PlayerProvider extends ChangeNotifier {
       return;
     }
 
-    // An explicitly injected movie lookup is opt-in. App playback uses only
-    // tracks supplied by the active source, without storage or translation.
+    // Keep custom lookup, storage and translation opt-in.
     if (_customMovieLookup && video.sourceType == 'vidapi') {
       await _loadMovieSubtitles(video, generation, subtitleFallback);
       return;
     }
+    final movie = MovieCaptions(video, _captions);
     Future<void> load(String lang) async {
       final raw = lang == 'en' ? video.subtitleUrl : video.subtitleUrlRu;
       var lines = <SubtitleLine>[];
@@ -220,14 +224,28 @@ class PlayerProvider extends ChangeNotifier {
               language: lang,
               dbVideoId: video.id);
         } catch (_) {}
-      } else if (lines.isEmpty &&
-          subtitleFallback != null &&
-          video.sourceType == 'vidapi') {
-        _embeddedSubtitleLanguages.add(lang);
-        notifyListeners();
-        try {
-          lines = await subtitleFallback(video, lang);
-        } catch (_) {}
+      } else if (lines.isEmpty && video.sourceType == 'vidapi') {
+        bool active() =>
+            _isCurrentSubtitleRequest(video, generation) &&
+            !_receivedEmbeddedLanguages.contains(lang);
+
+        // Embedded players often send tracks only after Play. Keep listening
+        // while looking up missing languages without waiting for their timeout.
+        if (subtitleFallback != null) {
+          _embeddedSubtitleLanguages.add(lang);
+          notifyListeners();
+          Future<void> listen() async {
+            try {
+              final embedded = await subtitleFallback(video, lang);
+              if (active() && embedded.isNotEmpty) {
+                acceptEmbeddedSubtitles(video.id, lang, embedded);
+              }
+            } catch (_) {}
+          }
+
+          unawaited(listen());
+        }
+        if (active()) lines = await movie.load(lang, active);
       }
       if (!_isCurrentSubtitleRequest(video, generation) ||
           _receivedEmbeddedLanguages.contains(lang)) return;
@@ -238,7 +256,9 @@ class PlayerProvider extends ChangeNotifier {
             ? null
             : video.sourceType == 'youtube'
                 ? 'Включите субтитры в плеере YouTube. Источник не предоставил текст приложению.'
-                : 'Английские субтитры пока недоступны у источника.';
+                : video.sourceType == 'vidapi'
+                    ? 'Английские субтитры не найдены. Можно сменить источник или повторить поиск.'
+                    : 'Английские субтитры пока недоступны у источника.';
       } else {
         _russianSubs = lines;
       }
@@ -330,7 +350,7 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   /// Late tracks are common: the embedded player may not fetch captions until
-  /// Play. Only languages that already missed in SubDL can be filled this way.
+  /// Play. Only languages requested from this embed can be replaced.
   void acceptEmbeddedSubtitles(
       String videoId, String language, List<SubtitleLine> lines,
       {bool complete = false}) {

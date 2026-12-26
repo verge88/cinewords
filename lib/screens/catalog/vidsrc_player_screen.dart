@@ -4,7 +4,7 @@ import 'dart:collection';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:media_kit/media_kit.dart' as mk;
@@ -19,6 +19,8 @@ import 'package:provider/provider.dart';
 import '../../models/movie.dart';
 import '../../models/series_episode.dart';
 import '../../widgets/series_episode_picker.dart';
+import '../../widgets/movie_web_frame_stub.dart'
+    if (dart.library.js_interop) '../../widgets/movie_web_frame.dart';
 import '../../services/movie_embed_source.dart';
 import '../../services/movie_media_bridge.dart';
 import '../../services/embedded_subtitle_bridge.dart';
@@ -234,9 +236,6 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
             ..addAll(result.variants);
           _playerProvider.setAvailableQualities(_qualityUrls.keys.toList());
         }));
-        // loadVideo resets provider state, but native playback has begun.
-        _playerProvider.updatePosition(_eventPosition);
-        _playerProvider.setPlaying(_isPlaying);
         setState(() => _playerReady = true);
         return;
       } catch (error) {
@@ -306,6 +305,8 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       videoChild: native == null ? _buildWebView(uri) : null,
       videoAspectRatio: _videoAspectRatio,
       controlsEnabled: _useOverlay && _error == null,
+      captionsEnabled:
+          !_interactWithSource && _error == null && _hasPlaybackPosition,
       isChangingQuality: _changingQuality,
       onQualityChanged: _changeQuality,
       title: _video.title,
@@ -336,6 +337,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   }
 
   InAppWebViewController? _controller;
+  final _webFrame = MovieWebFrame();
   late final MovieMediaBridge _mediaBridge;
   late final EmbeddedSubtitleBridge _subtitleBridge;
   late final String _bridgeToken;
@@ -544,8 +546,12 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   Future<void> _loadReplicas() {
     _subtitleBridge.reset(_video.id);
-    return _playerProvider.loadVideo(_video,
-        subtitleFallback: _hasNative ? null : _subtitleBridge.load);
+    final loading = _playerProvider.loadVideo(_video,
+        subtitleFallback: _hasNative || kIsWeb ? null : _subtitleBridge.load);
+    // Retrying captions must preserve the clock of an already playing film.
+    _playerProvider.updatePosition(_eventPosition);
+    _playerProvider.setPlaying(_isPlaying);
+    return loading;
   }
 
   Future<void> _chooseEpisode() async {
@@ -735,6 +741,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
   ///
   /// Обёртка также позволяет проверять source и origin событий.
   String _buildPlayerHtml(Uri uri) {
+    final parentOrigin = kIsWeb ? jsonEncode(Uri.base.origin) : 'null';
     final escapedUrl = const HtmlEscape(
       HtmlEscapeMode.attribute,
     ).convert(uri.toString());
@@ -792,6 +799,10 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       const playerFrame = document.getElementById('vidspark-player');
 
       function sendToFlutter(handlerName, payload) {
+        if ($kIsWeb) {
+          window.parent.postMessage(JSON.stringify({handler: handlerName, payload}), $parentOrigin);
+          return;
+        }
         if (
           window.flutter_inappwebview &&
           typeof window.flutter_inappwebview.callHandler === 'function'
@@ -809,6 +820,10 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
           try { message = JSON.parse(message); } catch (_) { return; }
         }
 
+        if ($kIsWeb && event.source === window.parent && event.origin === $parentOrigin) {
+          window.__cinewordsSendPlayerCommand(message);
+          return;
+        }
         if (event.source !== playerFrame.contentWindow) {
           return;
         }
@@ -930,7 +945,8 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       if (widget.showReplicas &&
           !_embedVisible &&
           (data['event'] == 'play' ||
-              (data['event'] == 'time' &&
+              (const ['time', 'timeupdate', 'playerstatus']
+                      .contains(data['event']) &&
                   (_readDouble(data['currentTime']) ?? 0) > 0))) {
         setState(() => _embedVisible = true);
       }
@@ -1057,15 +1073,13 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     if (!_source.supportsCommands) return false;
     final controller = _controller;
 
-    if (controller == null) {
-      return false;
-    }
-
     final command = jsonEncode({
       'action': action,
       ...parameters,
     });
 
+    if (kIsWeb) return _webFrame.send(command);
+    if (controller == null) return false;
     try {
       final result = await controller.evaluateJavascript(
         source: '''
@@ -1194,6 +1208,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     _playback.dispose();
     _timeline.dispose();
 
+    _webFrame.dispose();
     _subtitleBridge.reset(null);
     _mediaBridge.reset();
     if (widget.showReplicas) {
@@ -1385,272 +1400,289 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     );
   }
 
+  void _onPlayerReady() {
+    setState(() {
+      _playerReady = true;
+      _progress = 1;
+    });
+
+    if (widget.showReplicas && _source.supportsCommands) {
+      _requestPlayerStatus();
+      if (_autoplay && !_mediaBridge.isAvailable && !_interactWithSource) {
+        _sendPlayerCommand('play');
+      }
+    }
+  }
+
   Widget _buildWebView(Uri uri) {
     final generation = _generation;
     bool isCurrent() => mounted && generation == _generation;
     return Stack(
       fit: StackFit.expand,
       children: [
-        InAppWebView(
-          key: ValueKey(_generation),
-          initialUserScripts: !widget.showReplicas
-              ? null
-              : UnmodifiableListView([
-                  UserScript(
-                    source: movieMediaBridgeScript.replaceAll(
-                        '__CINEWORDS_BRIDGE_TOKEN__', _bridgeToken),
-                    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                    forMainFrameOnly: false,
-                  ),
-                  UserScript(
-                      source: embeddedSubtitleScript,
-                      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                      forMainFrameOnly: false),
-                ]),
-          initialData: InAppWebViewInitialData(
-            data: _buildPlayerHtml(uri),
-            mimeType: 'text/html',
-            encoding: 'utf-8',
-            baseUrl: WebUri('https://cinewords.local/player/'),
-          ),
-          initialSettings: InAppWebViewSettings(
-            javaScriptEnabled: true,
-            allowsInlineMediaPlayback: true,
-            mediaPlaybackRequiresUserGesture: false,
-            useShouldOverrideUrlLoading: true,
-            supportMultipleWindows: true,
-            javaScriptCanOpenWindowsAutomatically: false,
-            thirdPartyCookiesEnabled: true,
-            transparentBackground: false,
-            disableContextMenu: true,
-          ),
-          onWebViewCreated: (controller) {
+        if (kIsWeb)
+          _webFrame.build(generation, _buildPlayerHtml(uri),
+              (handler, payload) {
             if (!isCurrent()) return;
-            _controller = controller;
+            if (handler == 'cinewordsPlayerEvent' &&
+                _source.supportsPlaybackEvents) {
+              _handlePlayerEvent([payload]);
+            } else if (handler == 'cinewordsPlayerReady') {
+              _onPlayerReady();
+            }
+          })
+        else
+          InAppWebView(
+            key: ValueKey(_generation),
+            initialUserScripts: !widget.showReplicas
+                ? null
+                : UnmodifiableListView([
+                    UserScript(
+                      source: movieMediaBridgeScript.replaceAll(
+                          '__CINEWORDS_BRIDGE_TOKEN__', _bridgeToken),
+                      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                      forMainFrameOnly: false,
+                    ),
+                    UserScript(
+                        source: embeddedSubtitleScript,
+                        injectionTime:
+                            UserScriptInjectionTime.AT_DOCUMENT_START,
+                        forMainFrameOnly: false),
+                  ]),
+            initialData: InAppWebViewInitialData(
+              data: _buildPlayerHtml(uri),
+              mimeType: 'text/html',
+              encoding: 'utf-8',
+              baseUrl: WebUri('https://cinewords.local/player/'),
+            ),
+            initialSettings: InAppWebViewSettings(
+              javaScriptEnabled: true,
+              allowsInlineMediaPlayback: true,
+              mediaPlaybackRequiresUserGesture: false,
+              useShouldOverrideUrlLoading: true,
+              supportMultipleWindows: true,
+              javaScriptCanOpenWindowsAutomatically: false,
+              thirdPartyCookiesEnabled: true,
+              transparentBackground: false,
+              disableContextMenu: true,
+            ),
+            onWebViewCreated: (controller) {
+              if (!isCurrent()) return;
+              _controller = controller;
 
-            if (widget.showReplicas) {
-              controller.addJavaScriptHandler(
-                  handlerName: 'cinewordsStartRequested',
-                  callback: (arguments) =>
-                      isCurrent() &&
-                      _autoplay &&
-                      !_interactWithSource &&
-                      (!_mediaBridge.isAvailable ||
-                          (arguments.isNotEmpty &&
-                              arguments.first is Map &&
-                              _mediaBridge
-                                  .ownsMedia(arguments.first['mediaId']))) &&
-                      _error == null);
-              controller.addJavaScriptHandler(
-                  handlerName: 'cinewordsSubtitleRequest',
+              if (widget.showReplicas) {
+                controller.addJavaScriptHandler(
+                    handlerName: 'cinewordsStartRequested',
+                    callback: (arguments) =>
+                        isCurrent() &&
+                        _autoplay &&
+                        !_interactWithSource &&
+                        (!_mediaBridge.isAvailable ||
+                            (arguments.isNotEmpty &&
+                                arguments.first is Map &&
+                                _mediaBridge
+                                    .ownsMedia(arguments.first['mediaId']))) &&
+                        _error == null);
+                controller.addJavaScriptHandler(
+                    handlerName: 'cinewordsSubtitleRequest',
+                    callback: (arguments) {
+                      if (!isCurrent() ||
+                          !widget.showReplicas ||
+                          arguments.isEmpty) {
+                        return null;
+                      }
+                      final raw = arguments.first;
+                      if (raw is! Map ||
+                          !_mediaBridge.ownsMedia(raw['mediaId']) ||
+                          raw['duration'] is! num ||
+                          !(raw['duration'] as num).isFinite ||
+                          (raw['duration'] as num) < 60) {
+                        return null;
+                      }
+                      return _subtitleBridge.request(raw);
+                    });
+                controller.addJavaScriptHandler(
+                    handlerName: 'cinewordsSubtitleData',
+                    callback: (arguments) {
+                      if (!isCurrent() ||
+                          !widget.showReplicas ||
+                          arguments.isEmpty) {
+                        return false;
+                      }
+                      final raw = arguments.first;
+                      if (raw is! Map ||
+                          !_mediaBridge.ownsMedia(raw['mediaId'])) {
+                        return false;
+                      }
+                      return _subtitleBridge.accept(raw);
+                    });
+
+                controller.addJavaScriptHandler(
+                  handlerName: 'cinewordsMediaState',
                   callback: (arguments) {
-                    if (!isCurrent() ||
-                        !widget.showReplicas ||
-                        arguments.isEmpty) {
-                      return null;
-                    }
-                    final raw = arguments.first;
-                    if (raw is! Map ||
-                        !_mediaBridge.ownsMedia(raw['mediaId']) ||
-                        raw['duration'] is! num ||
-                        !(raw['duration'] as num).isFinite ||
-                        (raw['duration'] as num) < 60) {
-                      return null;
-                    }
-                    return _subtitleBridge.request(raw);
-                  });
-              controller.addJavaScriptHandler(
-                  handlerName: 'cinewordsSubtitleData',
-                  callback: (arguments) {
-                    if (!isCurrent() ||
-                        !widget.showReplicas ||
-                        arguments.isEmpty) {
-                      return false;
+                    if (!isCurrent() || arguments.isEmpty) return null;
+                    final wasAvailable = _mediaBridge.isAvailable;
+                    final command = _mediaBridge.report(arguments.first);
+                    if (wasAvailable != _mediaBridge.isAvailable) {
+                      if (!_mediaBridge.isAvailable) {
+                        _overlayReady = false;
+                        _activeElement = null;
+                        _playerProvider.setAvailableQualities(const []);
+                        _playerProvider.setSelectedQuality(null);
+                        _interactWithSource = false;
+                        _setPlaybackState(false);
+                      }
+                      setState(() {});
                     }
                     final raw = arguments.first;
                     if (raw is! Map ||
                         !_mediaBridge.ownsMedia(raw['mediaId'])) {
-                      return false;
+                      return null;
                     }
-                    return _subtitleBridge.accept(raw);
-                  });
+                    final custom = !_interactWithSource && _error == null;
+                    return {
+                      'overlay': custom,
+                      'autoplay': custom && _autoplay,
+                      'command': command
+                    };
+                  },
+                );
+                controller.addJavaScriptHandler(
+                  handlerName: 'cinewordsMediaCommandResult',
+                  callback: (arguments) {
+                    if (isCurrent() && arguments.isNotEmpty) {
+                      _mediaBridge.acknowledge(arguments.first);
+                    }
+                    return null;
+                  },
+                );
+              }
+              controller.addJavaScriptHandler(
+                handlerName: 'cinewordsPlayerEvent',
+                callback: (arguments) {
+                  if (isCurrent() && _source.supportsPlaybackEvents) {
+                    _handlePlayerEvent(arguments,
+                        metadataOnly: _mediaBridge.isAvailable);
+                  }
+                  return null;
+                },
+              );
 
               controller.addJavaScriptHandler(
-                handlerName: 'cinewordsMediaState',
-                callback: (arguments) {
-                  if (!isCurrent() || arguments.isEmpty) return null;
-                  final wasAvailable = _mediaBridge.isAvailable;
-                  final command = _mediaBridge.report(arguments.first);
-                  if (wasAvailable != _mediaBridge.isAvailable) {
-                    if (!_mediaBridge.isAvailable) {
-                      _overlayReady = false;
-                      _activeElement = null;
-                      _playerProvider.setAvailableQualities(const []);
-                      _playerProvider.setSelectedQuality(null);
-                      _interactWithSource = false;
-                      _setPlaybackState(false);
-                    }
-                    setState(() {});
-                  }
-                  final raw = arguments.first;
-                  if (raw is! Map || !_mediaBridge.ownsMedia(raw['mediaId'])) {
+                handlerName: 'cinewordsPlayerReady',
+                callback: (_) {
+                  if (!isCurrent()) {
                     return null;
                   }
-                  final custom = !_interactWithSource && _error == null;
-                  return {
-                    'overlay': custom,
-                    'autoplay': custom && _autoplay,
-                    'command': command
-                  };
-                },
-              );
-              controller.addJavaScriptHandler(
-                handlerName: 'cinewordsMediaCommandResult',
-                callback: (arguments) {
-                  if (isCurrent() && arguments.isNotEmpty) {
-                    _mediaBridge.acknowledge(arguments.first);
-                  }
+
+                  _onPlayerReady();
                   return null;
                 },
               );
-            }
-            controller.addJavaScriptHandler(
-              handlerName: 'cinewordsPlayerEvent',
-              callback: (arguments) {
-                if (isCurrent() && _source.supportsPlaybackEvents) {
-                  _handlePlayerEvent(arguments,
-                      metadataOnly: _mediaBridge.isAvailable);
+            },
+            onLoadStart: (_, __) {
+              if (!isCurrent()) return;
+
+              setState(() {
+                _error = null;
+                _progress = 0;
+                _playerReady = false;
+              });
+            },
+            onLoadStop: (_, __) {
+              if (!isCurrent()) return;
+
+              // Это окончание загрузки локальной HTML-обёртки.
+              // iframe VidSpark может продолжать загрузку.
+              setState(() {
+                if (_progress < 0.9) {
+                  _progress = 0.9;
                 }
-                return null;
-              },
-            );
-
-            controller.addJavaScriptHandler(
-              handlerName: 'cinewordsPlayerReady',
-              callback: (_) {
-                if (!isCurrent()) {
-                  return null;
-                }
-
-                setState(() {
-                  _playerReady = true;
-                  _progress = 1;
-                });
-
-                if (widget.showReplicas && _source.supportsCommands) {
-                  _requestPlayerStatus();
-                  if (_autoplay &&
-                      !_mediaBridge.isAvailable &&
-                      !_interactWithSource) {
-                    _sendPlayerCommand('play');
-                  }
-                }
-                return null;
-              },
-            );
-          },
-          onLoadStart: (_, __) {
-            if (!isCurrent()) return;
-
-            setState(() {
-              _error = null;
-              _progress = 0;
-              _playerReady = false;
-            });
-          },
-          onLoadStop: (_, __) {
-            if (!isCurrent()) return;
-
-            // Это окончание загрузки локальной HTML-обёртки.
-            // iframe VidSpark может продолжать загрузку.
-            setState(() {
-              if (_progress < 0.9) {
-                _progress = 0.9;
+              });
+            },
+            onProgressChanged: (_, progress) {
+              if (!isCurrent() || _playerReady) {
+                return;
               }
-            });
-          },
-          onProgressChanged: (_, progress) {
-            if (!isCurrent() || _playerReady) {
-              return;
-            }
 
-            setState(() {
-              final value = progress / 100;
+              setState(() {
+                final value = progress / 100;
 
-              // Последние 10% оставляем загрузке iframe.
-              _progress = value * 0.9;
-            });
-          },
-          onReceivedError: (_, request, error) {
-            if (!isCurrent() ||
-                (request.isForMainFrame != true &&
-                    (request.url.host != uri.host ||
-                        request.url.path != uri.path))) {
-              return;
-            }
-            debugPrint('[MovieStream] ${_source.label} WebView ${error.type}');
-            if (_tryNextEmbed()) return;
+                // Последние 10% оставляем загрузке iframe.
+                _progress = value * 0.9;
+              });
+            },
+            onReceivedError: (_, request, error) {
+              if (!isCurrent() ||
+                  (request.isForMainFrame != true &&
+                      (request.url.host != uri.host ||
+                          request.url.path != uri.path))) {
+                return;
+              }
+              debugPrint(
+                  '[MovieStream] ${_source.label} WebView ${error.type}');
+              if (_tryNextEmbed()) return;
 
-            setState(() {
-              _error = error.description;
-            });
-          },
-          onReceivedHttpError: (_, request, response) {
-            if (!isCurrent() ||
-                (response.statusCode ?? 0) < 400 ||
-                request.url.host != uri.host ||
-                request.url.path != uri.path) {
-              return;
-            }
-            debugPrint(
-                '[MovieStream] ${_source.label} HTTP ${response.statusCode}');
-            if (_tryNextEmbed()) return;
-            setState(() {
-              _error = response.statusCode != 404
-                  ? '${_source.label} · HTTP ${response.statusCode}'
-                  : widget.movie.isSeries
-                      ? 'Источник не нашёл эту серию. Проверьте сезон и номер серии или выберите другой источник.'
-                      : 'Источник не нашёл фильм. Выберите другой источник.';
-            });
-          },
-          shouldOverrideUrlLoading: (_, action) async {
-            final url = action.request.url;
+              setState(() {
+                _error = error.description;
+              });
+            },
+            onReceivedHttpError: (_, request, response) {
+              if (!isCurrent() ||
+                  (response.statusCode ?? 0) < 400 ||
+                  request.url.host != uri.host ||
+                  request.url.path != uri.path) {
+                return;
+              }
+              debugPrint(
+                  '[MovieStream] ${_source.label} HTTP ${response.statusCode}');
+              if (_tryNextEmbed()) return;
+              setState(() {
+                _error = response.statusCode != 404
+                    ? '${_source.label} · HTTP ${response.statusCode}'
+                    : widget.movie.isSeries
+                        ? 'Источник не нашёл эту серию. Проверьте сезон и номер серии или выберите другой источник.'
+                        : 'Источник не нашёл фильм. Выберите другой источник.';
+              });
+            },
+            shouldOverrideUrlLoading: (_, action) async {
+              final url = action.request.url;
 
-            if (url == null) {
+              if (url == null) {
+                return NavigationActionPolicy.CANCEL;
+              }
+
+              final scheme = url.scheme.toLowerCase();
+
+              if (scheme == 'about' || scheme == 'data') {
+                return NavigationActionPolicy.ALLOW;
+              }
+
+              if (scheme != 'http' && scheme != 'https') {
+                return NavigationActionPolicy.CANCEL;
+              }
+
+              // Навигация ресурсов и документов внутри VidSpark iframe.
+              if (action.isForMainFrame != true) {
+                return NavigationActionPolicy.ALLOW;
+              }
+
+              final host = url.host.toLowerCase();
+
+              if (host == 'cinewords.local' ||
+                  host == 'vidspark.to' ||
+                  host.endsWith('.vidspark.to')) {
+                return NavigationActionPolicy.ALLOW;
+              }
+
+              // Запрещаем внешним страницам заменять основной экран WebView.
               return NavigationActionPolicy.CANCEL;
-            }
-
-            final scheme = url.scheme.toLowerCase();
-
-            if (scheme == 'about' || scheme == 'data') {
-              return NavigationActionPolicy.ALLOW;
-            }
-
-            if (scheme != 'http' && scheme != 'https') {
-              return NavigationActionPolicy.CANCEL;
-            }
-
-            // Навигация ресурсов и документов внутри VidSpark iframe.
-            if (action.isForMainFrame != true) {
-              return NavigationActionPolicy.ALLOW;
-            }
-
-            final host = url.host.toLowerCase();
-
-            if (host == 'cinewords.local' ||
-                host == 'vidspark.to' ||
-                host.endsWith('.vidspark.to')) {
-              return NavigationActionPolicy.ALLOW;
-            }
-
-            // Запрещаем внешним страницам заменять основной экран WebView.
-            return NavigationActionPolicy.CANCEL;
-          },
-          onCreateWindow: (_, __) async {
-            // Блокируем popup-окна.
-            return false;
-          },
-        ),
+            },
+            onCreateWindow: (_, __) async {
+              // Блокируем popup-окна.
+              return false;
+            },
+          ),
         if (_progress < 1 && _error == null)
           Align(
             alignment: Alignment.topCenter,
@@ -1727,7 +1759,9 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
 
   Widget _buildCineWordsControls() {
     return Selector<PlayerProvider, (int?, List<SubtitleLine>)>(
-      selector: (_, p) => (p.currentEnglishIndex, p.englishSubs),
+      selector: (_, p) => p.englishSubs.isEmpty
+          ? (p.currentRussianIndex, p.russianSubs)
+          : (p.currentEnglishIndex, p.englishSubs),
       builder: (context, state, _) {
         final enabled = _canControl &&
             (_playerReady || _mediaBridge.isAvailable) &&
@@ -1771,6 +1805,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
     return Selector<PlayerProvider, Object>(
       selector: (_, p) => (
         p.currentEnglishIndex,
+        p.currentRussianIndex,
         p.englishSubs,
         p.russianSubs,
         p.isLoadingSubs,
@@ -1779,7 +1814,7 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
       ),
       builder: (context, _, __) {
         final provider = context.read<PlayerProvider>();
-        if (provider.isLoadingSubs) {
+        if (provider.isLoadingSubs && provider.russianSubs.isEmpty) {
           return _refreshPlaceholder(ColoredBox(
             color: const Color(0xFF111111),
             child: Center(
@@ -1801,12 +1836,15 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
           ));
         }
 
-        final english = provider.englishSubs;
+        final russianOnly = provider.englishSubs.isEmpty;
+        final lines = russianOnly ? provider.russianSubs : provider.englishSubs;
         final currentIndex = _canSync && _hasPlaybackPosition
-            ? provider.currentEnglishIndex
+            ? (russianOnly
+                ? provider.currentRussianIndex
+                : provider.currentEnglishIndex)
             : null;
 
-        if (english.isEmpty) {
+        if (lines.isEmpty) {
           final message = provider.subtitleError ??
               (widget.movie.tmdbId == null && widget.movie.imdbId == null
                   ? 'У фильма отсутствуют TMDB и IMDb ID'
@@ -1865,17 +1903,18 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                   padding: const EdgeInsets.only(top: 8, bottom: 124),
                   activeIndex: currentIndex,
                   contentKey: (
-                    english,
+                    lines,
                     provider.russianSubs,
                     _captions,
                     _canControl
                   ),
-                  itemCount: english.length,
+                  itemCount: lines.length,
                   itemBuilder: (context, index) {
-                    final line = english[index];
-                    final translation = _captions == SubtitleDisplayMode.english
-                        ? null
-                        : provider.translationFor(line);
+                    final line = lines[index];
+                    final translation =
+                        russianOnly || _captions == SubtitleDisplayMode.english
+                            ? null
+                            : provider.translationFor(line);
 
                     final active = index == currentIndex;
 
@@ -1921,7 +1960,12 @@ class _VidsrcPlayerScreenState extends State<VidsrcPlayerScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    if (_captions !=
+                                    if (russianOnly)
+                                      Text(line.text,
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              height: 1.35))
+                                    else if (_captions !=
                                             SubtitleDisplayMode.russian ||
                                         translation == null ||
                                         translation.isEmpty)
