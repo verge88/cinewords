@@ -79,15 +79,21 @@ class MovieCaptions {
         }
       }
     }
+    var best = <SubtitleLine>[];
     for (final url in candidates) {
       if (!active()) break;
       try {
         final lines = await source.read(url, video.id, language);
-        if (lines.isNotEmpty) return lines;
+        if (lines.isEmpty) continue;
+        // Forced subtitles can be unlabelled. If a long file has fewer than
+        // four cues per minute, look for a fuller track but keep this one.
+        final minutes = lines.last.endMs / Duration.millisecondsPerMinute;
+        if (lines.length > best.length) best = lines;
+        if (minutes < 10 || lines.length >= minutes * 4) break;
       } catch (_) {
         // A broken release should not prevent trying the next file.
       }
     }
-    return [];
+    return best;
   }
 }

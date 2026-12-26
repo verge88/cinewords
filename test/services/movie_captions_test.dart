@@ -133,6 +133,32 @@ void main() {
     expect(p.russianSubs, isEmpty);
   });
 
+  test('tries a fuller track when an unlabelled file covers only a few cues',
+      () async {
+    final p = PlayerProvider(captionClient: MockClient((req) async {
+      if (req.url.host == 'opensubtitles-v3.strem.io') {
+        return http.Response(
+            jsonEncode({
+              'subtitles': [
+                {'lang': 'rus', 'url': '${base}short'},
+                {'lang': 'rus', 'url': '${base}full'},
+                {'lang': 'eng', 'url': '${base}short'},
+                {'lang': 'eng', 'url': '${base}offline'},
+              ]
+            }),
+            200);
+      }
+      if (req.url.path.endsWith('offline')) return http.Response('', 404);
+      const sparse = '00:32:00,000 --> 00:32:02,000\nSign\n';
+      if (req.url.path.endsWith('short')) return http.Response(sparse, 200);
+      return http.Response('${timing}Dialogue\n\n$sparse', 200);
+    }));
+    addTearDown(p.dispose);
+    await p.loadVideo(episode);
+    expect(p.russianSubs.first.text, 'Dialogue');
+    expect(p.englishSubs.single.text, 'Sign');
+  });
+
   testWidgets('Russian captions appear over an embed without custom controls',
       (tester) async {
     final p = PlayerProvider(captionClient: MockClient((req) async {
